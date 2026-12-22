@@ -1,0 +1,113 @@
+namespace BoldingText.Core.Imaging;
+
+/// <summary>
+/// Finds out the colours of text from its pixels. Programs report colours unreliably (some always say black), so a
+/// reported colour is used only if the pixels agree with it.
+/// </summary>
+public static class TextColors
+{
+    /// <summary>A plain background fills at least this share of a line, even with bold text on it.</summary>
+    public const double MinimumBackgroundShare = 0.5;
+
+    /// <summary>Text that differs less from its background is not touched.</summary>
+    public const int MinimumContrast = 80;
+
+    private const int Tolerance = 40;
+
+    /// <summary>The single colour behind the text, or null if there is a picture, a gradient or several colours.</summary>
+    public static Rgb? FindBackground(ScreenImage image, PixelArea area, double minimumShare = MinimumBackgroundShare)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (area.IsEmpty)
+        {
+            return null;
+        }
+
+        var counts = new Dictionary<Rgb, int>();
+        Rgb best = default;
+        var most = 0;
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            {
+                var color = image[x, y];
+                var count = counts.GetValueOrDefault(color) + 1;
+                counts[color] = count;
+                if (count > most)
+                {
+                    (best, most) = (color, count);
+                }
+            }
+        }
+
+        return most >= (double)area.Width * area.Height * minimumShare ? best : null;
+    }
+
+    /// <summary>
+    /// The colour of the text, or null if it is not certain. Thin strokes are drawn paler than their colour, which is
+    /// why a matching reported colour is preferred to the strongest one found.
+    /// </summary>
+    public static Rgb? FindForeground(ScreenImage image, PixelArea area, Rgb background, Rgb? reported)
+    {
+        var strongest = FindStrongest(image, area, background);
+        if (reported is { } color && IsPlausible(strongest, background, color))
+        {
+            return color;
+        }
+
+        if (strongest.DistanceTo(background) < MinimumContrast)
+        {
+            return null;
+        }
+
+        // A colour that is really used fills more than a few stray pixels.
+        var same = 0;
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            {
+                same += image[x, y].DistanceTo(strongest) <= Tolerance / 2 ? 1 : 0;
+            }
+        }
+
+        return same >= 4 ? strongest : null;
+    }
+
+    /// <summary>The pixel colour that differs most from the background.</summary>
+    public static Rgb FindStrongest(ScreenImage image, PixelArea area, Rgb background)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        var strongest = background;
+        var most = 0;
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            {
+                var distance = image[x, y].DistanceTo(background);
+                if (distance > most)
+                {
+                    (strongest, most) = (image[x, y], distance);
+                }
+            }
+        }
+
+        return strongest;
+    }
+
+    /// <summary>
+    /// Whether smoothed text of the given colour can have <paramref name="strongest"/> as its strongest pixel: in every
+    /// channel between background and text colour, and not much paler overall.
+    /// </summary>
+    public static bool IsPlausible(Rgb strongest, Rgb background, Rgb text)
+    {
+        var contrast = text.DistanceTo(background);
+        return contrast >= MinimumContrast
+            && strongest.DistanceTo(background) >= contrast * 0.45
+            && Between(strongest.R, background.R, text.R)
+            && Between(strongest.G, background.G, text.G)
+            && Between(strongest.B, background.B, text.B);
+
+        static bool Between(byte value, byte first, byte second) =>
+            value >= Math.Min(first, second) - Tolerance && value <= Math.Max(first, second) + Tolerance;
+    }
+}

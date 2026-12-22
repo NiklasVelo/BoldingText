@@ -1,0 +1,454 @@
+using BoldingText.Core.Capture;
+using BoldingText.Core.Formatting;
+using BoldingText.Core.Geometry;
+using BoldingText.Core.Imaging;
+using BoldingText.Core.Text;
+
+namespace BoldingText.Core.Layout;
+
+/// <summary>A font as the overlay draws it. The size is in physical pixels.</summary>
+public sealed record TextFont(string Name, double Size, int Weight, bool IsItalic);
+
+/// <summary>Measures of a drawn text in pixels, relative to the start of its baseline; down is positive.</summary>
+/// <param name="Advance">Distance to where the next character would start.</param>
+/// <param name="InkLeft">Leftmost drawn pixel.</param>
+/// <param name="InkRight">Rightmost drawn pixel.</param>
+/// <param name="InkTop">Topmost drawn pixel, usually negative.</param>
+/// <param name="InkBottom">Lowest drawn pixel.</param>
+public readonly record struct TextMetrics(
+    double Advance, double InkLeft, double InkRight, double InkTop, double InkBottom)
+{
+    public double InkWidth => InkRight - InkLeft;
+
+    public double InkHeight => InkBottom - InkTop;
+}
+
+public interface IPageMeasurer
+{
+    /// <summary>Whether the font is installed. If not, drawing would silently use another one.</summary>
+    bool HasFont(string name);
+
+    double GetLineHeight(TextFont font);
+
+    /// <param name="text">The text.</param>
+    /// <param name="words">Words with an emphasised beginning; empty for the plain text.</param>
+    /// <param name="font">The font of the plain text.</param>
+    TextMetrics Measure(string text, IReadOnlyList<EmphasizedWord> words, TextFont font);
+}
+
+/// <summary>A piece of text to draw, in physical screen pixels.</summary>
+/// <param name="Text">The text.</param>
+/// <param name="Words">The words with their emphasised beginnings.</param>
+/// <param name="Mask">Area to fill with the background colour first; it hides the original.</param>
+/// <param name="Left">Start of the text.</param>
+/// <param name="Baseline">Vertical position of the baseline, a whole pixel.</param>
+/// <param name="HorizontalScale">At most 1; narrows the text so that it fits the original width.</param>
+/// <param name="Font">The font of the original.</param>
+/// <param name="Foreground">Text colour.</param>
+/// <param name="Background">Background colour.</param>
+public sealed record PlacedChunk(
+    string Text,
+    IReadOnlyList<EmphasizedWord> Words,
+    PixelRect Mask,
+    double Left,
+    double Baseline,
+    double HorizontalScale,
+    TextFont Font,
+    Rgb Foreground,
+    Rgb Background)
+{
+    /// <summary>Leaves out the text so that it cannot end up in a log or an error message.</summary>
+    public override string ToString() => $"{nameof(PlacedChunk)} ({Text.Length} characters)";
+}
+
+/// <summary>Why words keep their original look.</summary>
+public enum SkipReason
+{
+    /// <summary>The program does not say how the text looks, or it is underlined.</summary>
+    Look,
+
+    /// <summary>The text is bold already.</summary>
+    Bold,
+
+    /// <summary>The font is not installed, or its size does not fit the text on screen.</summary>
+    Font,
+
+    /// <summary>The background is not one colour, or the text colour is not certain.</summary>
+    Color,
+
+    /// <summary>The word was not found where it should be on screen.</summary>
+    Place,
+
+    /// <summary>The word would have to be squeezed too much.</summary>
+    Narrow,
+
+    /// <summary>The word holds characters that may look different when drawn again.</summary>
+    Characters,
+
+    /// <summary>Another window covers the word.</summary>
+    Covered,
+}
+
+/// <summary>How many words were emphasised and why others were not. Holds no text.</summary>
+public sealed class LayoutReport
+{
+    private readonly int[] _skipped = new int[Enum.GetValues<SkipReason>().Length];
+
+    public int Shown { get; private set; }
+
+    public int Total => Shown + _skipped.Sum();
+
+    /// <summary>Whether so much was not found on screen that the picture was probably taken too early.</summary>
+    public bool LooksUnfinished
+    {
+        get
+        {
+            var failed = this[SkipReason.Place] + this[SkipReason.Color] + this[SkipReason.Font];
+            return failed > 3 && failed * 5 > Total * 2;
+        }
+    }
+
+    public int this[SkipReason reason] => _skipped[(int)reason];
+
+    public override string ToString() => string.Join(
+        ", ",
+        Enum.GetValues<SkipReason>().Where(reason => this[reason] > 0).Select(reason => $"{reason}: {this[reason]}"));
+
+    internal void AddShown(int words) => Shown += words;
+
+    internal void Skip(SkipReason reason, int words) => _skipped[(int)reason] += words;
+}
+
+public sealed record PageScene(PixelRect Bounds, IReadOnlyList<PlacedChunk> Chunks, LayoutReport Report)
+{
+    public override string ToString() => $"{nameof(PageScene)} ({Chunks.Count} chunks)";
+}
+
+/// <summary>
+/// Finds the words of a page in a picture of the screen and places their emphasised versions on top.
+/// </summary>
+/// <remarks>
+/// The program tells only what stands in a line and roughly where. Each word is then looked for in the picture: it has
+/// to begin and end where the font says, be as high as expected, and have gaps on both sides. This saves several
+/// requests per word, and it proves that font, size and place are right. Whatever does not fit stays as it is.
+/// </remarks>
+public static class PageLayout
+{
+    /// <summary>Text of this weight or more is bold already; emphasis would not be visible.</summary>
+    public const int BoldWeight = 600;
+
+    /// <summary>A pixel belongs to a letter from this share of the contrast between text and background.</summary>
+    private const double InkThreshold = 0.3;
+
+    /// <summary>Lines may be a little higher or longer than a program says.</summary>
+    private const double SideMargin = 2;
+
+    public static PageScene Arrange(
+        PageContent content,
+        ScreenImage image,
+        IReadOnlyList<PixelRect> coveredAreas,
+        double scale,
+        EmphasisOptions options,
+        IPageMeasurer measurer)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(coveredAreas);
+        ArgumentNullException.ThrowIfNull(measurer);
+
+        // Lines next to a password field were not even read; this keeps its pixels out as well.
+        foreach (var area in content.ProtectedAreas)
+        {
+            image.Blank(area);
+        }
+
+        var report = new LayoutReport();
+        var fonts = FontMatcher.Match(content.Runs, scale, measurer);
+        var placed = new List<PlacedChunk>();
+        for (var i = 0; i < content.Runs.Count; i++)
+        {
+            var run = content.Runs[i];
+            var chunks = TextChunks.Split(run.Text, options);
+            var words = chunks.Sum(chunk => chunk.Words.Count);
+            if (words == 0)
+            {
+                continue;
+            }
+
+            if (run.Look is not { IsUnderlined: not true, FontName: not null } look)
+            {
+                report.Skip(SkipReason.Look, words);
+            }
+            else if (look.Weight >= BoldWeight)
+            {
+                report.Skip(SkipReason.Bold, words);
+            }
+            else if (fonts[i] is not { } font)
+            {
+                report.Skip(SkipReason.Font, words);
+            }
+            else
+            {
+                var line = new LineMatcher(run, font, FindArea(content.Runs, i, font, image, measurer), image, measurer);
+                line.Place(chunks, content.State.Bounds, coveredAreas, placed, report);
+            }
+        }
+
+        return new PageScene(content.State.Bounds.Round(), placed, report);
+    }
+
+    /// <summary>
+    /// The pixels that belong to the line. Some programs report only the font size as its height, so it is extended
+    /// to a full line, but not into the line below.
+    /// </summary>
+    private static PixelArea FindArea(
+        IReadOnlyList<TextRun> runs, int index, TextFont font, ScreenImage image, IPageMeasurer measurer)
+    {
+        var bounds = runs[index].Bounds;
+        var bottom = Math.Max(bounds.Bottom, bounds.Top + Math.Ceiling(measurer.GetLineHeight(font)));
+        for (var i = index + 1; i < runs.Count && i <= index + 8; i++)
+        {
+            var next = runs[i].Bounds;
+            if (next.Top > bounds.Top + (bounds.Height / 2) && next.Left < bounds.Right && next.Right > bounds.Left)
+            {
+                bottom = Math.Min(bottom, Math.Max(bounds.Bottom, next.Top));
+                break;
+            }
+        }
+
+        return PixelArea.Around(
+            new PixelRect(
+                bounds.Left - SideMargin, bounds.Top, bounds.Width + (2 * SideMargin), bottom - bounds.Top),
+            image);
+    }
+
+    /// <summary>A place where a chunk was found on screen; right and bottom are exclusive.</summary>
+    private readonly record struct Found(int Left, int Right, int Top, int Bottom, double Baseline);
+
+    private sealed class LineMatcher(
+        TextRun run, TextFont font, PixelArea area, ScreenImage image, IPageMeasurer measurer)
+    {
+        private static readonly IReadOnlyList<EmphasizedWord> Plain = [];
+
+        private readonly double _space = measurer.Measure(" ", Plain, font).Advance;
+        private Rgb _background;
+        private Rgb _foreground;
+        private int _inkDistance;
+
+        public void Place(
+            IReadOnlyList<TextChunk> chunks,
+            PixelRect pageBounds,
+            IReadOnlyList<PixelRect> coveredAreas,
+            List<PlacedChunk> placed,
+            LayoutReport report)
+        {
+            var total = chunks.Sum(chunk => chunk.Words.Count);
+            if (coveredAreas.Any(covered => !covered.Intersect(run.Bounds).IsEmpty))
+            {
+                report.Skip(SkipReason.Covered, total);
+                return;
+            }
+
+            if (TextColors.FindBackground(image, area) is not { } background
+                || TextColors.FindForeground(image, area, background, run.Look?.Foreground) is not { } foreground)
+            {
+                report.Skip(SkipReason.Color, total);
+                return;
+            }
+
+            (_background, _foreground) = (background, foreground);
+            _inkDistance = Math.Max(1, (int)(foreground.DistanceTo(background) * InkThreshold));
+
+            var found = Find(chunks);
+            var baselines = found.Where(place => place is not null).Select(place => place!.Value.Baseline).Order().ToList();
+            var baseline = baselines.Count == 0 ? 0 : Math.Round(baselines[baselines.Count / 2]);
+
+            for (var i = 0; i < chunks.Count; i++)
+            {
+                if (chunks[i].Words.Count == 0)
+                {
+                    continue;
+                }
+
+                if (!chunks[i].CanBeRedrawn)
+                {
+                    report.Skip(SkipReason.Characters, chunks[i].Words.Count);
+                }
+                else if (found[i] is not { } place || Math.Abs(place.Baseline - baseline) > 1.5)
+                {
+                    report.Skip(SkipReason.Place, chunks[i].Words.Count);
+                }
+                else
+                {
+                    Add(chunks[i], place, baseline, pageBounds, placed, report);
+                }
+            }
+        }
+
+        private void Add(
+            TextChunk chunk,
+            Found place,
+            double baseline,
+            PixelRect pageBounds,
+            List<PlacedChunk> placed,
+            LayoutReport report)
+        {
+            // Smoothing colours one more pixel on each side.
+            var mask = new PixelRect(
+                place.Left - 1, place.Top - 1, place.Right - place.Left + 2, place.Bottom - place.Top + 2)
+                .Intersect(pageBounds.Round());
+
+            // Selected text, or a word in another colour: the line's colours are not those of this word.
+            var pixels = PixelArea.Around(mask, image);
+            var line = new PixelArea(pixels.Left, area.Top, pixels.Right, area.Bottom);
+            if (TextColors.FindBackground(image, line, 0.35) != _background
+                || !TextColors.IsPlausible(
+                    TextColors.FindStrongest(image, pixels, _background), _background, _foreground))
+            {
+                report.Skip(SkipReason.Color, chunk.Words.Count);
+                return;
+            }
+
+            var bold = measurer.Measure(chunk.Text, chunk.Words, font);
+            var scale = Math.Min(1, (place.Right - place.Left) / bold.InkWidth);
+            if (!(scale >= OverlayLayout.MinimumHorizontalScale))
+            {
+                report.Skip(SkipReason.Narrow, chunk.Words.Count);
+                return;
+            }
+
+            placed.Add(new PlacedChunk(
+                chunk.Text,
+                chunk.Words,
+                mask,
+                place.Left - (bold.InkLeft * scale),
+                baseline,
+                scale,
+                font,
+                _foreground,
+                _background));
+            report.AddShown(chunk.Words.Count);
+        }
+
+        /// <summary>
+        /// Walks through the line from left to right. Every word found gives an exact start for the next, so small
+        /// differences between fonts and stretched spaces do not add up.
+        /// </summary>
+        private Found?[] Find(IReadOnlyList<TextChunk> chunks)
+        {
+            var result = new Found?[chunks.Count];
+            var ink = FindInkColumns();
+            var minimumGap = Math.Max(2, _space * 0.45);
+            var gaps = FindGaps(ink, minimumGap);
+
+            var position = Array.IndexOf(ink, true);
+            for (var i = 0; i < chunks.Count && position >= 0 && position < ink.Length; i++)
+            {
+                var metrics = measurer.Measure(chunks[i].Text, Plain, font);
+                var tolerance = 2 + (metrics.InkWidth * 0.05);
+                var expectedEnd = position + metrics.InkWidth;
+                var gap = FindNearest(gaps, expectedEnd, tolerance, item => item.Start, position);
+                if (gap is not null)
+                {
+                    result[i] = Check(position, gap.Value.Start, metrics);
+                }
+                else
+                {
+                    // Lost this word; go on only if the next one starts where it should.
+                    var expectedNext = position + metrics.Advance + _space - metrics.InkLeft;
+                    gap = FindNearest(gaps, expectedNext, tolerance + (_space / 2), item => item.End, position);
+                }
+
+                position = gap?.End ?? -1;
+            }
+
+            return result;
+        }
+
+        private static (int Start, int End)? FindNearest(
+            List<(int Start, int End)> gaps,
+            double expected,
+            double tolerance,
+            Func<(int Start, int End), int> edge,
+            int after)
+        {
+            (int Start, int End)? best = null;
+            var smallest = tolerance;
+            foreach (var gap in gaps)
+            {
+                var distance = Math.Abs(edge(gap) - expected);
+                if (gap.Start > after && distance <= smallest)
+                {
+                    (best, smallest) = (gap, distance);
+                }
+            }
+
+            return best;
+        }
+
+        /// <summary>Confirms the height too and finds the baseline. Underlined or cut off words fail here.</summary>
+        private Found? Check(int start, int end, TextMetrics metrics)
+        {
+            var (top, bottom) = (-1, -1);
+            for (var y = area.Top; y < area.Bottom; y++)
+            {
+                for (var x = start; x < end; x++)
+                {
+                    if (IsInk(area.Left + x, y))
+                    {
+                        top = top < 0 ? y : top;
+                        bottom = y + 1;
+                        break;
+                    }
+                }
+            }
+
+            if (top < 0 || Math.Abs(bottom - top - metrics.InkHeight) > 2 + (metrics.InkHeight * 0.06))
+            {
+                return null;
+            }
+
+            var baseline = (top - metrics.InkTop + bottom - metrics.InkBottom) / 2;
+            return new Found(area.Left + start, area.Left + end, top, bottom, baseline);
+        }
+
+        private bool IsInk(int x, int y) => image[x, y].DistanceTo(_background) >= _inkDistance;
+
+        private bool[] FindInkColumns()
+        {
+            var ink = new bool[area.Width];
+            for (var x = 0; x < ink.Length; x++)
+            {
+                for (var y = area.Top; y < area.Bottom && !ink[x]; y++)
+                {
+                    ink[x] = IsInk(area.Left + x, y);
+                }
+            }
+
+            return ink;
+        }
+
+        /// <summary>Empty columns wide enough for a space. The end of the line counts as a gap of any width.</summary>
+        private static List<(int Start, int End)> FindGaps(bool[] ink, double minimum)
+        {
+            var gaps = new List<(int Start, int End)>();
+            var start = 0;
+            for (var x = 0; x <= ink.Length; x++)
+            {
+                if (x < ink.Length && !ink[x])
+                {
+                    continue;
+                }
+
+                if (x == ink.Length || x - start >= minimum)
+                {
+                    gaps.Add((start, x));
+                }
+
+                start = x + 1;
+            }
+
+            return gaps;
+        }
+    }
+}

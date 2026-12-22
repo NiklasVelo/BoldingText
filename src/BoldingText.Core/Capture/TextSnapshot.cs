@@ -34,6 +34,9 @@ public enum CaptureStatus
 
     /// <summary>The target changed during the capture; try again.</summary>
     Unstable,
+
+    /// <summary>Reading took too long and was given up.</summary>
+    TimedOut,
 }
 
 public sealed record CaptureResult(CaptureStatus Status, TextSnapshot? Snapshot = null);
