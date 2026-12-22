@@ -8,5 +8,11 @@ The first version, an early prototype.
 
 - Emphasises the beginnings of words on top of the original text, in Notepad and on web pages in Microsoft Edge.
 - Switches on and off with Ctrl+Shift+F9 and follows to the window in front.
-- Settings for length, weight and shortcut, a window with sample text, and a symbol in the notification area.
-- Works on the computer alone, without network access, and does not read password fields.
+- Recognises the text in windows that show text but do not share it. This uses the text recognition of Windows on the
+  computer itself and needs a Windows language pack with it. Windows that do not say what they show stay as they are,
+  because a password could not be ruled out.
+- Stays in one area of the screen if wanted: Ctrl+Shift+F10 selects it and lifts it again. It is kept until the app ends.
+- Emphasises the visible part of lines that another window partly covers.
+- Settings for length, weight and both shortcuts, a window with sample text, and a symbol in the notification area.
+- Works on the computer alone, without network access, and does not read password fields. They are erased from
+  a picture before its text is recognised.

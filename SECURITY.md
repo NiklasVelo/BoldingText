@@ -18,7 +18,10 @@ Above all, anything that breaks these promises:
 
 - BoldingText does not use the network.
 - Text and pictures from the screen are not written to disk or to a log.
-- Password fields are not read.
+- Text recognition runs on the computer itself.
+- Password fields are not read. For text recognition, they and everything that could be one are erased from the picture
+  first. In a window that does not say what it shows, nothing is recognised, not even in a selected area. How this works
+  and where it ends: [docs/text-recognition.md](docs/text-recognition.md#passwords-and-other-protected-content).
 
 ## Supported versions
 

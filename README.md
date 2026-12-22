@@ -16,11 +16,12 @@ short:
 2. Click into a window with text and press **Ctrl+Shift+F9**. The same shortcut switches the emphasis off again.
 
 While it is on, the emphasis moves on to whatever window you bring to the front, one window at a time. You can close the
-settings; BoldingText keeps running. The symbol has a menu with on/off, an area, settings and quit. Starting BoldingText again
-also brings the settings back.
+settings; BoldingText keeps running. The symbol has a menu with on/off, an area, settings and quit. Starting BoldingText
+again also brings the settings back.
 
 To emphasise only a part of the screen, press **Ctrl+Shift+F10** and draw the area with the mouse (Esc cancels). The same
-shortcut lifts it again. The area stays in its place on the screen when windows move.
+shortcut lifts it again. The area stays in its place on the screen when windows move, until
+you lift it or quit BoldingText.
 
 | Setting | Values |
 | --- | --- |
@@ -46,7 +47,8 @@ settings are kept in `%APPDATA%\BoldingText\settings.json`. If that file is miss
 - Is built for monitors with different scaling (per-monitor DPI).
 
 The text comes from Windows UI Automation, the interface screen readers use. Where exactly each word is, and in which
-colours, is checked in a picture of the screen that never leaves the memory.
+colours, is checked in a picture of the screen that never leaves the memory. If a window does not share its text, the text
+recognition of Windows finds it in such a picture.
 
 ## What works and what does not
 
@@ -55,7 +57,7 @@ colours, is checked in a picture of the screen that never leaves the memory.
 | Notepad, Microsoft Edge with ordinary web pages | Made for these; the start test on Windows checks them |
 | Other browsers based on Chromium, other programs that share their text | May work; not tested |
 | Programs that share no text, but say what they show | Text recognition (OCR) of Windows takes over after a few seconds; needs its language pack |
-| Programs that do not even say what they show, such as games and remote desktops; programs that run as administrator | Does not work, because a password could not be ruled out; a message says so |
+| Programs that do not even say what they show, such as games and remote desktops; programs that run as administrator | Does not work, not even in a selected area, because a password could not be ruled out; a message says so |
 | Text in pictures and scanned documents | Only in windows without other text, and only on a plain background |
 
 These words keep their original look on purpose:
@@ -91,7 +93,7 @@ is a reading preference, not a medical or therapeutic product.
   picture before; see [docs/text-recognition.md](docs/text-recognition.md).
 - Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
   on web pages it asks this for every element in view. Unless the answer is a clear "no", the text of the element is not
-  read.
+  read. Text recognition also accepts elements that take no input, such as labels and pictures.
 
 ## Build and run
 

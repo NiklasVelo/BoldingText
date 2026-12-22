@@ -9,6 +9,8 @@ You can take the steps one at a time. You do not need to read the whole page fir
 
 - [Get started](#get-started)
 - [Every day](#every-day)
+- [Only a part of the screen](#only-a-part-of-the-screen)
+- [Programs that do not share their text](#programs-that-do-not-share-their-text)
 - [Change how it looks](#change-how-it-looks)
 - [The symbol near the clock](#the-symbol-near-the-clock)
 - [Stop and remove it](#stop-and-remove-it)
@@ -61,6 +63,7 @@ On some laptops you also have to hold the **Fn** key to press F9.
 | You want to | Do this |
 | --- | --- |
 | Turn it on or off | Press **Ctrl+Shift+F9** |
+| Choose a part of the screen, or lift it | Press **Ctrl+Shift+F10** |
 | Open the settings | Double-click the symbol near the clock |
 | Quit | Right-click the symbol near the clock, then **Quit** |
 
@@ -72,6 +75,40 @@ shortly after it stops.
 
 BoldingText is off whenever you start it. It does not start together with Windows.
 
+## Only a part of the screen
+
+You can have the bold letters in one area only, for example in one column.
+
+1. Hold **Ctrl** and **Shift**, and press **F10**. The screen gets darker.
+2. Hold the left mouse button and draw a box around the text. Let go.
+
+Changed your mind? Press **Esc** while the screen is dark.
+
+To lift the area, press **Ctrl+Shift+F10** again. Then the whole window counts again.
+
+Good to know:
+
+- Choosing an area also turns BoldingText on.
+- The area stays in its place on the screen. It does not move with the window.
+- Words that are only partly inside stay as they are.
+- The area stays when you turn the bold letters off and on. When you quit BoldingText, it is gone.
+
+You can also right-click the symbol near the clock and choose **Select an area…** or **Lift the selected area**.
+
+## Programs that do not share their text
+
+Some programs show text but do not share it with Windows. BoldingText then looks at a picture of the window and
+recognises the words in it. This starts by itself after a few seconds.
+
+- It happens on your computer. The picture is not saved and not sent anywhere.
+- It needs a **Windows language pack** with text recognition. Many computers have one. If not, a message tells you.
+- It takes a moment. After every change in the window, the bold letters come back a little later.
+- It can miss words, or make a letter too many or too few bold.
+- Password fields are left out.
+
+Some windows do not even say what they show, such as games and remote desktops. A password could be in there without
+BoldingText knowing. So **nothing becomes bold** in them, and choosing an area does not change that.
+
 ## Change how it looks
 
 Every change works at once. There is nothing to save.
@@ -80,6 +117,7 @@ Every change works at once. There is nothing to save.
 - **Length**: how much of each word is bold. It starts at 40 percent and goes from 10 to 100.
 - **Weight**: how bold the letters are. **SemiBold** is the lightest, **Black** the strongest.
 - **Shortcut**: the keys that turn it on and off. Choose **Ctrl+Shift** or **Alt+Shift**, and one more key.
+- **Area**: the keys that choose a part of the screen or lift it.
 - **Sample text…**: opens a window with text to try things out.
 - **Quit**: ends BoldingText.
 
@@ -96,7 +134,7 @@ clock. **Blue** means on, **grey** means off.
 
 Can't see it? Click the small arrow there. Windows often puts symbols behind it.
 
-Right-click the symbol to open its menu: **Emphasis on**, **Settings…** and **Quit**.
+Right-click the symbol to open its menu: **Emphasis on**, **Select an area…**, **Settings…** and **Quit**.
 
 Still can't find it? Start BoldingText again. This opens the settings of the one that is running.
 
@@ -118,9 +156,13 @@ Other programs may work, but this is not tested.
 
 It does not work with:
 
-- text in pictures and in scanned pages,
-- programs that do not share their text with Windows,
+- pictures on web pages, and other pictures in a window that shares its text,
+- windows that do not say what they show, such as games and remote desktops,
 - programs that run as administrator.
+
+It can recognise text in some other windows; see
+[Programs that do not share their text](#programs-that-do-not-share-their-text). Scanned pages work at best on a clean,
+plain background. This is not tested.
 
 Some words stay as they are, on purpose:
 
@@ -145,7 +187,10 @@ others find them distracting. BoldingText is a reading preference. It is not a m
 | Nothing happens when you press the keys | Look for the symbol near the clock. If it is not there, start BoldingText. |
 | "… is used by another program" | Choose another shortcut in the settings. |
 | "There is no window in front" | Click into the text first. Then press the keys again. |
-| "No readable text found in this window" | This program does not share its text, or it runs as administrator. |
+| "No readable text found in this window" | There is too little text, or the program runs as administrator. Read the rest of the message: it says if a language pack is missing. |
+| "… Windows has no language pack with text recognition" | Open the Windows settings, then **Time & language** and **Language**. Add your language. Then try again. |
+| "This window does not say what it shows" | A password cannot be ruled out there, so nothing becomes bold. This is on purpose. |
+| "There is no text of this window in the selected area" | Move the window into the area, or press **Ctrl+Shift+F10** to lift the area. |
 | "The text here stays as it is" | The font or the colours are too hard to match. Try another page. |
 | Only some words are bold | This is normal. See [What it cannot do](#what-it-cannot-do). |
 | It distracts you | Choose a shorter **Length** or a lighter **Weight**, or turn it off. |
@@ -159,8 +204,10 @@ Everything stays on your computer.
 
 - BoldingText does not use the internet. It has no account and collects nothing about you.
 - It looks at the text and the picture of the window you are reading. Both are held in memory only and are never saved.
-- It does not read password fields.
-- It saves one small file, with your three settings: length, weight and shortcut.
+- If a program does not share its text, Windows recognises it in that picture, on your computer.
+- It does not read password fields. They are erased from the picture before any text is recognised.
+- If a window does not say what it shows, no text is recognised there.
+- It saves one small file, with your settings: length, weight and the two shortcuts. A selected area is not saved.
 - It does not change the other program or your documents.
 
 Windows itself may check a downloaded file with Microsoft before the first start. BoldingText has no part in that.

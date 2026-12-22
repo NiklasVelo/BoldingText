@@ -28,7 +28,8 @@ private.
 ## Rules that do not change
 
 - Everything stays on the computer of the user: no network access, no telemetry.
-- Text from the screen is never written to a file or a log. Password fields are not read.
+- Text and pictures from the screen are never written to a file or a log. Password fields are not read, and text
+  recognition never gets to see them. If a password cannot be ruled out, nothing is recognised.
 - No promises about reading faster or better, and no medical claims, neither in the app nor in the documentation.
 - Texts for users are short and plain.
 - New packages only for a good reason. Commit the changed `packages.lock.json` with them.

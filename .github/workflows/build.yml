@@ -21,7 +21,9 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The start test may take 14 of these, its summary 2. The rest is for building, testing and publishing twice. The
+    # release workflow calls this job, so the limit holds there too.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

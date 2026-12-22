@@ -11,13 +11,16 @@ The release workflow only prepares. It never publishes: a person does that in th
 - [ ] `Version` in `Directory.Build.props` is right. It is the only place.
 - [ ] `CHANGELOG.md` has a section for this version with the date instead of "not released yet".
 - [ ] README and both guides describe what this version does, and nothing it does not do.
+- [ ] The promises about privacy in the README, both guides and [SECURITY.md](../SECURITY.md) fit what
+      [Text recognition](text-recognition.md) describes.
 - [ ] No text promises an effect or makes a medical claim. The note about France is in the README.
 - [ ] The build workflow is green on the last commit of `main`.
 
 ## 2. Trial run
 
 - [ ] Start the workflow **Release** by hand on `main`, with **draft** switched off.
-- [ ] It is green, and the start test shows no `GAP`.
+- [ ] It is green, and the start test shows no `GAP`. If it shows `NOT RUN` for the text recognition, the runner had no language
+      pack. Then nothing has tested it yet, and part 3 is the only test.
 - [ ] Download the artifact `release` and take the ZIP out of it.
 
 ## 3. Test on a real Windows PC (required)
@@ -33,6 +36,14 @@ is used every day, and the ZIP from the trial run.
 - [ ] The symbol near the clock: colour, menu, double-click.
 - [ ] Every setting works and is still there after a restart.
 - [ ] A password field stays untouched.
+- [ ] Text recognition: in a program that does not share its text, the words become bold after a few seconds, and old
+      bold letters are gone soon after scrolling. A password field in such a window stays untouched.
+- [ ] A window that does not say what it shows, such as a remote desktop, only leads to the message. The same in a
+      selected area.
+- [ ] Without a Windows language pack for text recognition, the message says so.
+- [ ] The area: draw it with **Ctrl+Shift+F10**, cancel with **Esc**, lift it, and the same from the menu near the clock.
+      Also on a second monitor. After **Quit** and a new start, it is gone.
+- [ ] A window that half covers the text: the visible part of the lines stays bold, and nothing is drawn on that window.
 - [ ] Read with it for a while. It does not get in the way, and the PC stays fast.
 - [ ] After **Quit**, the bold letters and the symbol are gone.
 - [ ] Write down the Windows version, the scaling and what you noticed.
