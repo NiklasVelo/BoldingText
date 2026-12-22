@@ -52,7 +52,7 @@ jobs:
       # The program has its own, shorter time limits; the one here is for the case that it hangs itself.
       - name: Start test
         id: start-test
-        timeout-minutes: 11
+        timeout-minutes: 14
         run: >
           dotnet run --project tests/BoldingText.StartTest --configuration Release --no-build --
           publish/win-x64/BoldingText.exe artifacts/start-test
