@@ -8,6 +8,9 @@ text: **Th**is **i**s **wh**at **i**t **lo**oks **li**ke.
 
 ## How to use it
 
+Step by step, in plain language: [user guide](docs/user-guide.md), [Kurzanleitung auf Deutsch](docs/anleitung.md). In
+short:
+
 1. Start BoldingText. A small window with the settings opens, and a symbol appears in the notification area of the
    taskbar (perhaps behind the small arrow there).
 2. Click into a window with text and press **Ctrl+Shift+F9**. The same shortcut switches the emphasis off again.
@@ -71,9 +74,9 @@ Known problems:
 
 ## Does it help?
 
-That depends on the reader, and there is no promise that it will. Some people say that emphasised word beginnings help
-them keep their place; others find them distracting. Do not expect to read faster. This is a reading preference, not a
-medical or therapeutic product.
+That depends on the reader, and there is no promise that it will: individual benefits may vary. Some people say that
+emphasised word beginnings help them keep their place; others find them distracting. Do not expect to read faster. This
+is a reading preference, not a medical or therapeutic product.
 
 ## Privacy
 
@@ -87,7 +90,8 @@ medical or therapeutic product.
 ## Build and run
 
 There is no finished download yet. You need Windows 10 or 11 (64-bit) and the
-[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Run these commands in the folder of the repository:
+[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), in exactly the version that `global.json` names. Run
+these commands in the folder of the repository:
 
 ```
 dotnet run --project src/BoldingText.App
@@ -100,7 +104,11 @@ To create a `BoldingText.exe` that also runs on computers without .NET:
 dotnet publish src/BoldingText.App -c Release -r win-x64 --self-contained true -o publish/win-x64
 ```
 
-Keep all files of that folder together; the exe needs them.
+Keep all files of that folder together; the exe needs them. It is not signed, so Windows SmartScreen may warn before the
+first start of a downloaded copy.
+
+The same source gives the same files. What was checked and how to compare:
+[docs/reproducible-builds.md](docs/reproducible-builds.md).
 
 To check on Windows that this exe works on its own window, on Notepad and on Edge (this uses the mouse and keyboard for a
 few minutes, so leave them alone, and stores pictures of these windows; it needs no
@@ -113,7 +121,8 @@ dotnet run --project tests/BoldingText.StartTest -- publish/win-x64/BoldingText.
 The library and its tests also run on Linux and macOS. The app and the start test can be compiled there, but
 not started.
 
-How it works inside: [docs/architecture.md](docs/architecture.md).
+How it works inside: [docs/architecture.md](docs/architecture.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md).
+Security problems: [SECURITY.md](SECURITY.md). What has changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Availability
 

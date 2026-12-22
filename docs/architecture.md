@@ -6,9 +6,10 @@
 | `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, settings, sample text | Windows |
 | `BoldingText.Core.Tests` | Tests for the library | Any system |
 | `BoldingText.StartTest` | Starts the built app and uses it from outside | Windows |
+| `BoldingText.Pack` | Makes the ZIP for a release and compares two builds | Any system |
 
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
-The name shown to users is set once, as `Product` in `Directory.Build.props`.
+The name shown to users and the version are set once, as `Product` and `Version` in `Directory.Build.props`.
 
 ## The app around it
 
