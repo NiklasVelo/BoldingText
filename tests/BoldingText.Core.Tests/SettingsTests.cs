@@ -39,8 +39,28 @@ public sealed class SettingsTests : IDisposable
     {
         File.Save(AppSettings.Default);
         Assert.Equal(
-            "{ \"percent\": 40, \"weight\": 700, \"shortcut\": \"Ctrl+Shift+F9\" }",
+            "{ \"percent\": 40, \"weight\": 700, \"shortcut\": \"Ctrl+Shift+F9\", \"regionShortcut\": \"Ctrl+Shift+F10\" }",
             string.Join(' ', System.IO.File.ReadAllText(File.Path).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+    }
+
+    [Fact]
+    public void Keeps_the_shortcut_for_the_area()
+    {
+        var wanted = new Shortcut(ShortcutModifiers.AltShift, "R");
+        File.Save(AppSettings.Default with { RegionShortcut = wanted });
+        Assert.Equal(wanted, File.Load().RegionShortcut);
+    }
+
+    [Theory]
+    [InlineData("F10", "Ctrl+Shift+F11")]
+    [InlineData("F11", "Ctrl+Shift+F10")]
+    [InlineData("F9", "Ctrl+Shift+F10")]
+    public void Both_shortcuts_are_never_the_same(string key, string expected)
+    {
+        // As in the file of an earlier version, which knew only one.
+        var settings = AppSettings.Default with { Shortcut = new Shortcut(ShortcutModifiers.CtrlShift, key) };
+        Assert.Equal(expected, settings.RegionShortcut.ToString());
+        Assert.NotEqual(settings.Shortcut, (settings with { RegionShortcut = settings.Shortcut }).RegionShortcut);
     }
 
     [Fact]

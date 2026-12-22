@@ -212,6 +212,89 @@ public class PageLayoutTests
         Assert.False(scene.Report.LooksUnfinished);
     }
 
+    [Theory]
+    [InlineData(180, 1000, "The quick")] // The right end: "brown" begins at 170.
+    [InlineData(185, 1000, "The quick")]
+    [InlineData(0, 112, "brown fox jumps")] // The left end: "quick" begins at 110.
+    [InlineData(167, 200, "The quick fox jumps")] // The middle.
+    [InlineData(160, 200, "The fox jumps")] // "quick" ends right at the window: it could go on below it.
+    [InlineData(0, 1000, "")]
+    public void Emphasises_the_visible_part_of_a_covered_line(double left, double right, string expected)
+    {
+        var run = Draw("The quick brown fox jumps");
+        var window = new PixelRect(left, 40, right - left, 60);
+        _canvas.Fill(window.Intersect(Page), new Rgb(90, 20, 20));
+        var scene = Arrange([run], [window]);
+
+        Assert.Equal(expected, string.Join(' ', scene.Chunks.Select(chunk => chunk.Text)));
+        Assert.Equal(5, scene.Report.Total);
+        Assert.Equal(5 - scene.Report.Shown, scene.Report[SkipReason.Covered]);
+        Assert.All(scene.Chunks, chunk => Assert.True(chunk.Mask.Intersect(window).IsEmpty));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)] // Justified: the spaces are wider than the font says.
+    public void Never_draws_on_another_window_wherever_it_lies(double extraSpace)
+    {
+        for (var left = 60; left < 420; left += 3)
+        {
+            var canvas = new Canvas(Page, White);
+            const string text = "The quick brown fox jumps over it";
+            var run = new TextRun(text, canvas.Draw(text, 70, 50, Black, extraSpace), Look);
+            var window = new PixelRect(left, 55, 83, 5);
+            canvas.Fill(window, new Rgb(0, 0, 0));
+            PageScene Find(IReadOnlyList<PixelRect> covered) => PageLayout.Arrange(
+                new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
+                canvas.ToImage(), covered, default, 1, EmphasisOptions.Default, new BlockFont());
+            var all = new Canvas(Page, White);
+            all.Draw(text, 70, 50, Black, extraSpace);
+            var places = PageLayout.Arrange(
+                new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
+                all.ToImage(), [], default, 1, EmphasisOptions.Default, new BlockFont()).Chunks.ToDictionary(chunk => chunk.Text, chunk => chunk.Left);
+
+            var scene = Find([window]);
+            Assert.InRange(scene.Report.Shown, 3, 7);
+            Assert.All(scene.Chunks, chunk =>
+            {
+                Assert.True(chunk.Mask.Intersect(window).IsEmpty);
+
+                // The right word in the right place, not its neighbour.
+                Assert.Equal(places[chunk.Text], chunk.Left, 6);
+            });
+        }
+    }
+
+    [Fact]
+    public void Uses_no_colours_of_the_covering_window()
+    {
+        // Most of the line lies below a dark window with light text. Only what is left counts.
+        var run = Draw("one two three four five six seven eight");
+        var window = new PixelRect(150, 30, 500, 60);
+        _canvas.Fill(window, Black);
+        _canvas.Draw("light words of another", 160, 50, White, 0);
+
+        var scene = Arrange([run], [window]);
+        Assert.Equal(["one", "two"], scene.Chunks.Select(chunk => chunk.Text));
+        Assert.All(scene.Chunks, chunk => Assert.Equal((Black, White), (chunk.Foreground, chunk.Background)));
+    }
+
+    [Fact]
+    public void Stays_in_the_selected_area()
+    {
+        var runs = new[] { Draw("The quick brown fox"), Draw("jumps over it", 100) };
+        PageScene In(PixelRect? region) => PageLayout.Arrange(
+            new PageContent(new PageState(Page, []), runs, [], new PageMarks(Page, [])),
+            _canvas.ToImage(), [], default, 1, EmphasisOptions.Default, new BlockFont(), region);
+
+        // Cuts through "brown", which starts at 170.
+        var scene = In(new PixelRect(0, 0, 190, 90));
+        Assert.Equal(["The", "quick"], scene.Chunks.Select(chunk => chunk.Text));
+        Assert.Equal((2, 2, 5), (scene.Report.Shown, scene.Report.Total, scene.Report[SkipReason.Outside]));
+        Assert.Equal(0, In(new PixelRect(400, 0, 100, 90)).Report.Total);
+        Assert.Equal(7, In(null).Report.Shown);
+    }
+
     [Fact]
     public void Erases_the_pixels_of_password_fields()
     {
@@ -367,7 +450,7 @@ public class PageLayoutTests
     /// <summary>
     /// Every character is a cell of half the font size with a frame inside; "gjpqy," reach below the baseline.
     /// </summary>
-    private sealed class BlockFont(double boldness = 0.2) : IPageMeasurer
+    internal sealed class BlockFont(double boldness = 0.2) : IPageMeasurer
     {
         public static double Bottom(string text, double size) => text.IndexOfAny([.. "gjpqy,"]) >= 0 ? size * 0.2 : 0;
 
@@ -383,7 +466,7 @@ public class PageLayoutTests
         }
     }
 
-    private sealed class Canvas(PixelRect bounds, Rgb background)
+    internal sealed class Canvas(PixelRect bounds, Rgb background)
     {
         private readonly Rgb[] _pixels = [.. Enumerable.Repeat(background, (int)(bounds.Width * bounds.Height))];
 

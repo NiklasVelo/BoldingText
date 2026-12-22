@@ -26,7 +26,18 @@ public sealed record AppSettings
         init => field = Weights.Contains(value) ? value : DefaultWeight;
     } = DefaultWeight;
 
+    /// <summary>Switches the emphasis on and off.</summary>
     public Shortcut Shortcut { get; init; } = Shortcut.Default;
+
+    /// <summary>
+    /// Chooses an area of the screen and lifts it again. Windows gives a shortcut away only once, so if both are the same,
+    /// <see cref="Shortcut"/> keeps it and this one becomes another.
+    /// </summary>
+    public Shortcut RegionShortcut
+    {
+        get => field != Shortcut ? field : Shortcut.RegionDefaults.First(other => other != Shortcut);
+        init;
+    } = Shortcut.RegionDefaults[0];
 
     public EmphasisOptions Emphasis => new() { Percent = Percent };
 }
