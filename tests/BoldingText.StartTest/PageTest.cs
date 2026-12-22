@@ -30,9 +30,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// <summary>Runs all steps and leaves the overlay switched off.</summary>
     /// <param name="find">Gets the place of the text to compare. Asked only after the app has found the text.</param>
     /// <param name="content">Colours by which the finished content can be told from an empty window.</param>
+    /// <param name="changeContent">Changes much of the visible text, as typing or loading would.</param>
     /// <param name="checkDetails">More checks with the pictures without and with overlay.</param>
     public void Run(
-        Func<NativeRect> find, IReadOnlyList<ExpectedColor> content, Action<Picture, Picture>? checkDetails = null)
+        Func<NativeRect> find, IReadOnlyList<ExpectedColor> content, Action changeContent, Action<Picture, Picture>? checkDetails = null)
     {
         SetBounds(_window, 30, 30, 900, 640);
         BringToFront();
@@ -78,7 +79,11 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         Step("moving", () => CheckMove(with));
         Step("covering", () => CheckCover(with));
         Step("minimising", () => CheckMinimize(with));
+        Step("rest", MeasureRest);
+        Step("another setting", () => CheckSetting(with, text));
+        Step("another window", () => CheckOtherWindow(with));
         Step("resizing", CheckResize);
+        Step("other content", () => CheckContent(changeContent));
         Step("scrolling", CheckScroll);
         if (app.FindPageOverlay() != 0)
         {
@@ -427,6 +432,120 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         BringToFront();
         TakePicture("6-restored", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
+    }
+
+    /// <summary>Nothing happens and nobody touches the computer: then the app should have next to nothing to do.</summary>
+    private void MeasureRest()
+    {
+        SetPointer();
+        Thread.Sleep(3000);
+        var (clock, app0, target0) = (Stopwatch.StartNew(), app.ProcessorTime, target.ProcessorTime);
+        Thread.Sleep(8000);
+        var time = clock.Elapsed;
+        log.Write(FormattableString.Invariant(
+            $"Measured: at rest for {time.TotalSeconds:0} s, the app uses {(app.ProcessorTime - app0) / time:P1} of one processor, {name} {(target.ProcessorTime - target0) / time:P1}."));
+    }
+
+    /// <summary>A setting has to change the text at once, and the way back has to lead to the same picture.</summary>
+    private void CheckSetting(Picture with, NativeRect text)
+    {
+        // The window has moved since the place of the text was asked.
+        var here = GetVisibleBounds(_window);
+        var place = new NativeRect(
+            text.Left - with.Left + here.Left,
+            text.Top - with.Top + here.Top,
+            text.Right - with.Left + here.Left,
+            text.Bottom - with.Top + here.Top);
+        try
+        {
+            app.SetPercent(100);
+            TakePicture(
+                "setting-100",
+                picture => IsBolder(Part(picture, place), Part(with, text)),
+                picture => "expected bolder text than with 40 %; " + DescribeInk(Part(picture, place), Part(with, text)));
+        }
+        finally
+        {
+            app.SetPercent(40);
+        }
+
+        TakePicture("setting-40", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+    }
+
+    /// <summary>The emphasis has to move on to the window in front, and back.</summary>
+    private void CheckOtherWindow(Picture with)
+    {
+        using (var other = new OwnWindow("Window for the start test", () => new System.Windows.Controls.TextBox
+        {
+            Text = TestPage.ShortText,
+            FontSize = 18,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+        }))
+        {
+            Raise(other.Handle);
+            var bounds = GetBounds(other.Handle);
+            Click(bounds.Left + 200, bounds.Bottom - 20);
+            app.WaitUntil("the other window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == other.Handle, AppDriver.DescribeFront);
+            app.WaitUntil(
+                "the emphasis has moved to the other window",
+                StepLimit,
+                () => app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
+                    && app.FindPageOverlay() is var overlay and not 0
+                    && GetVisibleWindowsAbove(other.Handle).FirstOrDefault() == overlay
+                    && GetBounds(overlay).Left >= bounds.Left && GetBounds(overlay).Right <= bounds.Right,
+                () => $"{app.DescribePageStatus()}; the overlay is {AppDriver.Describe(app.FindPageOverlay())}, the window {bounds}");
+            AppDriver.Save(Capture(bounds), Path.Combine(outputFolder, $"{name}-other-window.png"));
+            BringToFront();
+        }
+
+        TakePicture("back-in-front", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+        CheckOverlay();
+    }
+
+    /// <summary>
+    /// Changes the text and films what can be seen. Every picture has to show the new text, either in its original look
+    /// or correctly emphasised. Anything else is old text above new, which may last only for a moment.
+    /// </summary>
+    private void CheckContent(Action change)
+    {
+        var limit = TimeSpan.FromMilliseconds(1500);
+        TakePicture("before-change");
+        var frames = new List<(TimeSpan Time, Picture Picture)>();
+        change();
+        SetPointer();
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(4))
+        {
+            var time = clock.Elapsed;
+            frames.Add((time, Capture(GetVisibleBounds(_window))));
+            Thread.Sleep(50);
+        }
+
+        var with = TakePicture("changed-with");
+        CheckOverlay();
+        SwitchOff();
+        var without = TakePicture("changed-without");
+        if (with.DifferenceTo(without) < ClearChange)
+        {
+            throw new StartTestException($"The new text is not emphasised. Actual: {DescribeInk(with, without)}.");
+        }
+
+        // Switched on again, everything is read afresh. The overlay that had followed the change must look the same.
+        SwitchOn(StepLimit);
+        TakePicture("changed-with-again", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+
+        var old = frames.FindLastIndex(frame =>
+            frame.Picture.DifferenceTo(with) >= ClearChange && frame.Picture.DifferenceTo(without) >= ClearChange);
+        var last = old < 0 ? TimeSpan.Zero : frames[old].Time;
+        log.Write(FormattableString.Invariant(
+            $"Measured: after the change, old text was seen for at most {last.TotalMilliseconds:0} ms ({frames.Count} pictures in {frames[^1].Time.TotalMilliseconds:0} ms)."));
+        if (last > limit)
+        {
+            AppDriver.Save(frames[old].Picture, Path.Combine(outputFolder, $"{name}-old-text.png"));
+            throw new StartTestException(FormattableString.Invariant(
+                $"Expected: old text disappears within {limit.TotalMilliseconds:0} ms. Actual: still seen after {last.TotalMilliseconds:0} ms."));
+        }
     }
 
     private void CheckResize()

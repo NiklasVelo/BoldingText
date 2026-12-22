@@ -20,6 +20,16 @@ internal sealed class TargetProgram : IDisposable
 
     public nint Window { get; }
 
+    /// <summary>Processor time of the process that owns the window.</summary>
+    public TimeSpan ProcessorTime
+    {
+        get
+        {
+            using var owner = Process.GetProcessById(GetProcess(Window));
+            return owner.TotalProcessorTime;
+        }
+    }
+
     public static TargetProgram StartNotepad(string file, Log log)
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");

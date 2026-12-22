@@ -16,7 +16,9 @@ internal sealed class AppDriver : IDisposable
     private readonly Log _log;
     private readonly string _outputFolder;
     private nint _window;
+    private nint _settingsWindow;
     private AutomationElement? _root;
+    private AutomationElement? _settings;
 
     public AppDriver(string executable, string outputFolder, Log log)
     {
@@ -39,20 +41,94 @@ internal sealed class AppDriver : IDisposable
         _process.BeginErrorReadLine();
     }
 
+    /// <summary>Waits for the settings, and opens the sample text from there.</summary>
     public void WaitForWindow(TimeSpan timeout)
     {
-        WaitUntil("the test window opens", timeout, () =>
+        WaitForSettings(timeout);
+        Invoke("SampleButton");
+        WaitUntil("the test window opens", TimeSpan.FromSeconds(15), () =>
         {
-            _process.Refresh();
-            _window = _process.MainWindowHandle;
-            if (_window == 0)
-            {
-                return false;
-            }
-
-            _root = AutomationElement.FromHandle(_window);
+            _window = FindWindow("SampleWindow");
+            _root = _window == 0 ? null : AutomationElement.FromHandle(_window);
             return Find("SampleText") is not null;
         });
+    }
+
+    public void WaitForSettings(TimeSpan timeout) => WaitUntil("the settings open", timeout, () =>
+    {
+        _settingsWindow = FindWindow("SettingsWindow");
+        _settings = _settingsWindow == 0 ? null : AutomationElement.FromHandle(_settingsWindow);
+        return FindSetting("EffectStatus") is not null;
+    });
+
+    /// <summary>What the settings say about the last change; empty if there is nothing to say.</summary>
+    public string SettingsMessage => FindSetting("SettingsMessage")?.Current.Name ?? string.Empty;
+
+    /// <summary>Switches the emphasis in other programs with the check box in the settings.</summary>
+    public void SetEffect(bool enabled)
+    {
+        var box = (TogglePattern)Setting("EffectBox").GetCurrentPattern(TogglePattern.Pattern);
+        if ((box.Current.ToggleState == ToggleState.On) != enabled)
+        {
+            box.Toggle();
+        }
+
+        if (!enabled)
+        {
+            WaitForPageStatus("Off.", TimeSpan.FromSeconds(5));
+        }
+    }
+
+    public void SetPercent(int percent) =>
+        ((RangeValuePattern)Setting("PercentSlider").GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(percent);
+
+    /// <summary>Chooses the key of the shortcut as with a screen reader: open the list, select, close it.</summary>
+    public void ChooseShortcutKey(string key)
+    {
+        var box = Setting("KeyBox");
+        var list = (ExpandCollapsePattern)box.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+        list.Expand();
+        AutomationElement? item = null;
+        WaitUntil($"the list of keys has {key}", TimeSpan.FromSeconds(5), () =>
+            (item = box.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                new PropertyCondition(AutomationElement.NameProperty, key)))) is not null);
+        ((SelectionItemPattern)item!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+        list.Collapse();
+    }
+
+    public string ShortcutKey =>
+        ((SelectionPattern)Setting("KeyBox").GetCurrentPattern(SelectionPattern.Pattern)).Current.GetSelection()
+            .FirstOrDefault()?.Current.Name ?? string.Empty;
+
+    /// <summary>Processor time the app has used since it started.</summary>
+    public TimeSpan ProcessorTime
+    {
+        get
+        {
+            _process.Refresh();
+            return _process.TotalProcessorTime;
+        }
+    }
+
+    /// <summary>
+    /// Closes the settings and starts the exe once more: the app has to go on without a window, and the second start has
+    /// to show the settings of the first instead of starting another one.
+    /// </summary>
+    public void CloseSettingsAndStartAgain()
+    {
+        NativeMethods.Close(_settingsWindow);
+        WaitUntil("the settings are closed", TimeSpan.FromSeconds(5), () => FindWindow("SettingsWindow") == 0);
+        StayAlive(TimeSpan.FromSeconds(2));
+
+        using var second = Process.Start(new ProcessStartInfo(_process.StartInfo.FileName) { UseShellExecute = false })!;
+        if (!second.WaitForExit(TimeSpan.FromSeconds(30)) || second.ExitCode != 0)
+        {
+            second.Kill();
+            throw new StartTestException("Starting the app a second time did not end by itself with exit code 0.");
+        }
+
+        WaitForSettings(TimeSpan.FromSeconds(10));
     }
 
     /// <summary>Puts the window where nothing covers it and all of it is on the screen.</summary>
@@ -73,10 +149,10 @@ internal sealed class AppDriver : IDisposable
     public nint Window => _window;
 
     /// <summary>What the app says about other programs' windows.</summary>
-    public string PageStatus => Find("PageStatusText")?.Current.Name.Replace("Other programs: ", string.Empty, StringComparison.Ordinal) ?? string.Empty;
+    public string PageStatus => FindSetting("EffectStatus")?.Current.Name ?? string.Empty;
 
     /// <summary>Numbers about the last capture.</summary>
-    public string PageDetails => Find("PageStatusText")?.Current.HelpText ?? string.Empty;
+    public string PageDetails => FindSetting("EffectStatus")?.Current.HelpText ?? string.Empty;
 
     /// <summary>The overlay above another program's window, or 0. The one above the test window belongs to that.</summary>
     public nint FindPageOverlay()
@@ -210,16 +286,13 @@ internal sealed class AppDriver : IDisposable
         return last!;
     }
 
-    public void CloseAndCheckExit(TimeSpan timeout)
+    public void QuitAndCheckExit(TimeSpan timeout)
     {
-        if (!_process.CloseMainWindow())
-        {
-            throw new StartTestException("The window could not be asked to close.");
-        }
+        Invoke("QuitButton");
 
         if (!_process.WaitForExit(timeout))
         {
-            throw new StartTestException($"The app still runs {timeout.TotalSeconds:0} s after its window was closed.");
+            throw new StartTestException($"The app still runs {timeout.TotalSeconds:0} s after \"Quit\".");
         }
 
         // Without a time limit, this also waits for the rest of the error output.
@@ -295,6 +368,19 @@ internal sealed class AppDriver : IDisposable
             }
         }
     }
+
+    /// <summary>A visible window of the app, or 0.</summary>
+    private nint FindWindow(string automationId) => GetVisibleWindows(_process.Id).FirstOrDefault(window =>
+        AutomationElement.FromHandle(window).Current.AutomationId == automationId);
+
+    private AutomationElement? FindSetting(string automationId) => _settings?.FindFirst(
+        TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));
+
+    private AutomationElement Setting(string automationId) => FindSetting(automationId)
+        ?? throw new StartTestException($"The settings have no element \"{automationId}\".");
+
+    private void Invoke(string automationId) =>
+        ((InvokePattern)Setting(automationId).GetCurrentPattern(InvokePattern.Pattern)).Invoke();
 
     private AutomationElement? Find(string automationId) => _root?.FindFirst(
         TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));

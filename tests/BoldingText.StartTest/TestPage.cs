@@ -33,6 +33,9 @@ internal static class TestPage
         "The only sounds are ropes, water and a radio somewhere below deck.",
     ];
 
+    /// <summary>A few lines for a small window.</summary>
+    public static string ShortText { get; } = string.Join(Environment.NewLine, Sentences.Select(text => text[..40]));
+
     public static string WriteTextFile(string folder)
     {
         var path = Path.Combine(folder, "harbour.txt");
@@ -74,6 +77,18 @@ internal static class TestPage
             </form>
             {{rest}}
             <p id="end">The end.</p>
+            <script>
+              // As if more text had been loaded: one paragraph gets other words, and a new one pushes the rest down.
+              document.addEventListener("keydown", event => {
+                if (event.key === "n") {
+                  const plain = document.getElementById("plain");
+                  plain.textContent = "{{Paragraph(4, 4)}}";
+                  const added = document.createElement("p");
+                  added.textContent = "{{Paragraph(2, 2)}}";
+                  plain.after(added);
+                }
+              });
+            </script>
             </body>
             </html>
             """);

@@ -10,6 +10,7 @@ using static BoldingText.StartTest.NativeMethods;
 // missing program is a failure that starts with "GAP".
 // With "--annotate", it sums up the log of such a run as annotations for GitHub instead. That is a separate step, so
 // that it also works after a crash.
+// The settings of the app are set aside before and put back afterwards.
 // Exit codes: 0 = passed, 1 = failed, 2 = time limit reached, 64 = wrong arguments.
 
 const string statusActive = "The overlay is active.";
@@ -18,10 +19,10 @@ const string statusOff = "The overlay is off.";
 // Share of pixels in the text area. Emphasis changes several percent; a blinking cursor stays far below.
 const double clearChange = 0.005;
 
-var totalLimit = TimeSpan.FromMinutes(7);
+var totalLimit = TimeSpan.FromMinutes(9);
 var stepLimit = TimeSpan.FromSeconds(15);
 
-string[] partNames = ["test window", "messages", "notepad", "edge", "closing"];
+string[] partNames = ["test window", "settings", "messages", "notepad", "edge", "closing"];
 
 if (args is ["--annotate", var folder])
 {
@@ -49,6 +50,13 @@ var log = new Log(logPath);
 var work = Directory.CreateTempSubdirectory("BoldingText-start-test-").FullName;
 var failed = new List<string>();
 
+// The app begins with a broken settings file and has to use the default values.
+var settingsPath = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BoldingText", "settings.json");
+var savedSettings = File.Exists(settingsPath) ? File.ReadAllBytes(settingsPath) : null;
+Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+File.WriteAllText(settingsPath, "{ broken");
+
 AppDriver? running = null;
 TargetProgram? other = null;
 
@@ -60,6 +68,7 @@ using var watchdog = new Timer(
         log.Write(LogReport.End("time limit"));
         running?.Kill();
         other?.Dispose();
+        RestoreSettings();
         Environment.Exit(2);
     },
     null,
@@ -93,12 +102,14 @@ try
             }
         },
         app.RecordFailure);
+    Part("settings", () => TestSettings(app), app.RecordFailure);
     Part("messages", () => TestMessages(app), app.RecordFailure);
     TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), log), TestNotepad);
     TestProgram(app, "edge", () => TargetProgram.StartEdge(TestPage.WriteWebPage(work), Path.Combine(work, "profile"), log), TestEdge);
     Part("closing", () =>
     {
-        app.CloseAndCheckExit(stepLimit);
+        app.CloseSettingsAndStartAgain();
+        app.QuitAndCheckExit(stepLimit);
         log.Write("OK: the app closed with exit code 0.");
     });
 }
@@ -113,6 +124,7 @@ catch (Exception e)
 finally
 {
     running?.Dispose();
+    RestoreSettings();
     TryDelete(work);
 }
 
@@ -169,6 +181,19 @@ void TestProgram(AppDriver app, string name, Func<TargetProgram> start, Action<P
             }
         },
         () => page?.RecordFailure());
+
+    // It stays on when a window closes and would otherwise move on to the next program.
+    try
+    {
+        app.SetEffect(false);
+    }
+#pragma warning disable CA1031 // The part itself is over; the next one will show whether this matters.
+    catch (Exception e)
+#pragma warning restore CA1031
+    {
+        log.Write($"The emphasis could not be switched off after {name}: {e.Message}");
+    }
+
     other?.Dispose();
     other = null;
 }
@@ -208,6 +233,67 @@ void TestOwnWindow(AppDriver app)
     // Off again, so that everything seen later comes from the overlay on the other program.
     app.ClickEnabledBox();
     app.WaitForStatus(statusOff, stepLimit);
+}
+
+// Without another program: a shortcut that is taken, one that is free, and the file.
+void TestSettings(AppDriver app)
+{
+    const int id = 1;
+    const uint controlShift = 0x0002 | 0x0004;
+    if (!RegisterHotKey(0, id, controlShift, 0x77))
+    {
+        throw new StartTestException("The test could not take Ctrl+Shift+F8 for itself.");
+    }
+
+    try
+    {
+        app.ChooseShortcutKey("F8");
+        app.WaitUntil(
+            "the settings say that Ctrl+Shift+F8 is taken",
+            stepLimit,
+            () => app.SettingsMessage == "Ctrl+Shift+F8 is used by another program. Ctrl+Shift+F9 stays." && app.ShortcutKey == "F9",
+            () => $"the message is \"{app.SettingsMessage}\", the key {app.ShortcutKey}");
+    }
+    finally
+    {
+        UnregisterHotKey(0, id);
+    }
+
+    Raise(app.Window);
+    app.Activate();
+    PressKeys(0x11, 0x10, 0x78);
+    app.WaitForStatus(statusActive, stepLimit);
+
+    app.ChooseShortcutKey("F7");
+    app.WaitUntil(
+        "the new shortcut is in the settings file",
+        stepLimit,
+        () => File.ReadAllText(settingsPath).Contains("\"Ctrl+Shift+F7\"", StringComparison.Ordinal),
+        () => $"the message is \"{app.SettingsMessage}\", the key {app.ShortcutKey}");
+    Raise(app.Window);
+    app.Activate();
+    PressKeys(0x11, 0x10, 0x76);
+    app.WaitForStatus(statusOff, stepLimit);
+    app.ChooseShortcutKey("F9");
+}
+
+void RestoreSettings()
+{
+    try
+    {
+        if (savedSettings is null)
+        {
+            File.Delete(settingsPath);
+        }
+        else
+        {
+            File.WriteAllBytes(settingsPath, savedSettings);
+        }
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+        log.Write("The settings could not be put back: " + e.Message);
+    }
 }
 
 void TestMessages(AppDriver app)
@@ -257,11 +343,29 @@ void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(
         // Without the scroll bars.
         return text with { Right = text.Right - 24, Bottom = text.Bottom - 24 };
     },
-    TestPage.TextFileColors);
+    TestPage.TextFileColors,
+    () =>
+    {
+        // A new first line moves all others down. Saved at once, or closing would ask about it.
+        PressKeys(0x11, 0x24);
+        foreach (var key in "HARBOUR LIGHTS\r")
+        {
+            PressKeys(key);
+        }
+
+        PressKeys(0x11, 0x53);
+    });
 
 void TestEdge(PageTest test, TargetProgram edge) => test.Run(
     () => PageTest.ToRect(edge.Find("plain"), "first paragraph"),
     TestPage.WebPageColors,
+    () =>
+    {
+        // The page changes itself when it gets this key.
+        var place = PageTest.ToRect(edge.Find("plain"), "first paragraph");
+        Click(place.Left + 5, place.Top + 5);
+        PressKeys(0x4E);
+    },
     (without, with) =>
     {
         (Picture Without, Picture With) Both(string id)

@@ -137,6 +137,12 @@ internal static class NativeMethods
         return found;
     }
 
+    public static int GetProcess(nint window)
+    {
+        _ = GetWindowThreadProcessId(window, out var process);
+        return process;
+    }
+
     public static nint GetOwner(nint window) => GetWindow(window, GwOwner);
 
     public static string GetClass(nint window)
@@ -325,6 +331,14 @@ internal static class NativeMethods
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(nint window, int attribute, out NativeRect value, int size);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnregisterHotKey(nint window, int id);
 
     [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
     public static extern uint GetDpi(nint window);
