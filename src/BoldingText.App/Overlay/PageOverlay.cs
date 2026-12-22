@@ -100,6 +100,7 @@ internal sealed class PageOverlay : IDisposable
     private bool _forgetPage;
     private bool _wasActive;
     private int _repeats;
+    private int _captures;
     private TimeSpan _nextMarkCheck;
     private TimeSpan _nextTextCheck;
     private TimeSpan _earliestTextCheck;
@@ -166,6 +167,7 @@ internal sealed class PageOverlay : IDisposable
         {
             var lines = new List<string>
             {
+                $"captures: {_captures}",
                 FormattableString.Invariant($"last capture: {CaptureTime.TotalMilliseconds:0} ms"),
                 "element: " + (_chosen ?? "none"),
             };
@@ -411,6 +413,7 @@ internal sealed class PageOverlay : IDisposable
 
     private void Show(PageCapture capture, TimeSpan now)
     {
+        _captures++;
         _content = capture.Content;
         _covered = capture.Covered;
         _covering = capture.Covering;

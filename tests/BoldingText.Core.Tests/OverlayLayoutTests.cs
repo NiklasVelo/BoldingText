@@ -37,6 +37,14 @@ public class OverlayLayoutTests
         Assert.Empty(Arrange(new PixelRect(250, 130, 20, 24)).Words);
 
     [Fact]
+    public void Shortens_the_emphasis_if_that_makes_the_word_fit()
+    {
+        // Plain letters take 10, emphasised ones 12; 31 is enough for 43 but not for 44 units at 70 percent and more.
+        var bounds = new PixelRect(250, 130, 30.2, 24);
+        Assert.Equal(1, Assert.Single(Arrange(bounds).Words).EmphasisLength);
+    }
+
+    [Fact]
     public void Centres_the_text_in_a_higher_line() =>
         Assert.Equal(35, Assert.Single(Arrange(new PixelRect(250, 130, 44, 34)).Words).Top);
 

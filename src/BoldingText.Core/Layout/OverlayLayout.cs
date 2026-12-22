@@ -1,4 +1,5 @@
 using BoldingText.Core.Capture;
+using BoldingText.Core.Formatting;
 using BoldingText.Core.Geometry;
 
 namespace BoldingText.Core.Layout;
@@ -73,23 +74,28 @@ public static class OverlayLayout
         var placed = new List<PlacedWord>(snapshot.Words.Count);
         foreach (var word in snapshot.Words)
         {
-            var natural = measurer.MeasureWidth(word.Text, word.EmphasisLength, overlayFontSize);
             var area = transform.ToOverlay(word.Bounds);
-            if (!(natural > 0) || area.Height < lineHeight * MinimumVisibleHeight)
+            if (area.Height < lineHeight * MinimumVisibleHeight)
             {
                 continue;
             }
 
-            var scale = Math.Min(1, area.Width / natural);
             var mask = word.Bounds.Round().Intersect(bounds);
-            if (scale < MinimumHorizontalScale || mask.IsEmpty)
+            var emphasis = EmphasisFitter.FindLongest(
+                word.Text,
+                [new EmphasizedWord(0, word.Text.Length, word.EmphasisLength)],
+                wanted => wanted.Count == 1
+                    && measurer.MeasureWidth(word.Text, wanted[0].EmphasisLength, overlayFontSize) is > 0 and var width
+                    && area.Width >= width * MinimumHorizontalScale)?[0].EmphasisLength;
+            if (emphasis is not { } length || mask.IsEmpty)
             {
                 continue;
             }
 
+            var scale = Math.Min(1, area.Width / measurer.MeasureWidth(word.Text, length, overlayFontSize));
             placed.Add(new PlacedWord(
                 word.Text,
-                word.EmphasisLength,
+                length,
                 transform.ToOverlay(mask),
                 area.Left,
                 area.Top + ((area.Height - lineHeight) / 2),

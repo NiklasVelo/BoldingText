@@ -22,7 +22,7 @@ also brings the settings back.
 | Weight | How bold it is: semi-bold, bold or black |
 | Shortcut | Ctrl+Shift or Alt+Shift with a letter, a digit or F1 to F11 |
 
-Changes take effect at once. If another program already uses a shortcut, the window says so and the old one stays. The
+Changes take effect at once. If a word would become too wide, its emphasis is a little shorter than chosen. If another program already uses a shortcut, the window says so and the old one stays. The
 settings are kept in `%APPDATA%\BoldingText\settings.json`. If that file is missing or broken, the default values apply.
 
 ## What it does today

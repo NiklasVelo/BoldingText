@@ -19,15 +19,17 @@ public class PageLayoutTests
 
     private PageScene Arrange(
         IReadOnlyList<TextRun> runs, IReadOnlyList<PixelRect>? covered = null, IReadOnlyList<PixelRect>? secret = null,
-        PixelRect caret = default) =>
+        PixelRect caret = default,
+        int percent = EmphasisOptions.DefaultPercent,
+        double boldness = 0.2) =>
         PageLayout.Arrange(
             new PageContent(new PageState(Page, []), runs, secret ?? [], new PageMarks(Page, [])),
             _canvas.ToImage(),
             covered ?? [],
             caret,
             1,
-            EmphasisOptions.Default,
-            new BlockFont());
+            new EmphasisOptions { Percent = percent },
+            new BlockFont(boldness));
 
     private TextRun Draw(string text, double top = 50, Rgb? color = null, double extraSpace = 0, ReportedLook? look = null) =>
         new(text, _canvas.Draw(text, 70, top, color ?? Black, extraSpace), look ?? Look);
@@ -85,6 +87,53 @@ public class PageLayoutTests
 
         Assert.Equal(["The", "quick", "fox"], scene.Chunks.Select(chunk => chunk.Text));
         Assert.Equal(1, scene.Report[SkipReason.Place]);
+    }
+
+    [Theory]
+    [InlineData(0)] // Monospaced fonts such as Consolas: bold is not wider at all.
+    [InlineData(0.08)]
+    [InlineData(0.35)]
+    [InlineData(0.8)]
+    public void A_longer_emphasis_never_leads_to_fewer_words(double boldness)
+    {
+        var run = Draw("I will read (quickly) the E-Mail-Adresse, don't worry");
+        var words = 0;
+        var emphasized = 0;
+        for (var percent = EmphasisOptions.MinimumPercent; percent <= EmphasisOptions.MaximumPercent; percent += 5)
+        {
+            var scene = Arrange([run], percent: percent, boldness: boldness);
+            var length = scene.Chunks.Sum(chunk => chunk.Words.Sum(word => word.EmphasisLength));
+
+            Assert.True(scene.Report.Shown >= words, $"{percent} %: {scene.Report.Shown} words instead of {words}");
+            Assert.True(length >= emphasized, $"{percent} %: {length} letters instead of {emphasized}");
+            Assert.All(scene.Chunks, chunk => Assert.InRange(chunk.HorizontalScale, 0.7, 1));
+            (words, emphasized) = (scene.Report.Shown, length);
+        }
+
+        Assert.True(words >= 9);
+    }
+
+    [Fact]
+    public void Shortens_the_emphasis_only_as_far_as_necessary()
+    {
+        var run = Draw("reading");
+
+        // Seven bold letters would need 1.8 times the width; 0.7 allows for about 1.4 times.
+        var chunk = Assert.Single(Arrange([run], percent: 100, boldness: 0.8).Chunks);
+        Assert.Equal(3, Assert.Single(chunk.Words).EmphasisLength);
+
+        Assert.Equal(7, Arrange([run], percent: 100).Chunks[0].Words[0].EmphasisLength);
+    }
+
+    [Fact]
+    public void A_longer_emphasis_still_covers_no_neighbours()
+    {
+        var scene = Arrange([Draw("The quick brown fox")], percent: 100, boldness: 0.35);
+        Assert.Equal(4, scene.Chunks.Count);
+        for (var i = 1; i < scene.Chunks.Count; i++)
+        {
+            Assert.True(scene.Chunks[i - 1].Mask.Right <= scene.Chunks[i].Mask.Left);
+        }
     }
 
     [Fact]
@@ -318,7 +367,7 @@ public class PageLayoutTests
     /// <summary>
     /// Every character is a cell of half the font size with a frame inside; "gjpqy," reach below the baseline.
     /// </summary>
-    private sealed class BlockFont : IPageMeasurer
+    private sealed class BlockFont(double boldness = 0.2) : IPageMeasurer
     {
         public static double Bottom(string text, double size) => text.IndexOfAny([.. "gjpqy,"]) >= 0 ? size * 0.2 : 0;
 
@@ -329,7 +378,7 @@ public class PageLayoutTests
         public TextMetrics Measure(string text, IReadOnlyList<EmphasizedWord> words, TextFont font)
         {
             var bold = words.Sum(word => word.EmphasisLength);
-            var advance = (text.Length + (bold * 0.2)) * font.Size / 2;
+            var advance = (text.Length + (bold * boldness)) * font.Size / 2;
             return new TextMetrics(advance, 1, advance - 1, -font.Size * 0.7, Bottom(text, font.Size));
         }
     }

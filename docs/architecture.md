@@ -51,6 +51,8 @@ if it only followed there, it keeps looking quietly.
    the font says, be as high as expected and have gaps on both sides. Background and text colour come from the pixels; a
    reported colour is used only if the pixels agree. The font size is measured on each line, and most lines have to
    agree; a browser can report the text of a whole paragraph with the place of the only line in view. **Whatever does not fit keeps its original look.**
+   Bold text is wider and is narrowed to the width of the original. Where that would distort it too much, the emphasis is
+   shortened until it fits (`EmphasisFitter`), so that more length or weight never leads to fewer emphasised words.
 5. **Draw** (`PageRenderer`). Fills the area of each word with its background colour and draws the word on top. This also
    happens on the worker; the UI thread only shows the finished drawing.
 
@@ -140,7 +142,8 @@ parts, and all of them run even if one fails:
   - the overlay takes no focus and lets clicks through;
   - it follows moving and resizing, stays below a window that covers the text, hides when minimised, and fits again after
     scrolling;
-  - another length makes the text bolder, and the way back leads to the same picture;
+  - each longer emphasis makes the text bolder, no length or weight leads to fewer emphasised words than 40 percent, and
+    the way back leads to the same picture;
   - the emphasis moves on to another window and back;
   - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1.5 s, and the
     overlay looks the same as after switching it off and on;

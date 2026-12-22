@@ -80,7 +80,7 @@ public enum SkipReason
     /// <summary>The word was not found where it should be on screen.</summary>
     Place,
 
-    /// <summary>The word would have to be squeezed too much.</summary>
+    /// <summary>The word would have to be squeezed too much, even with the shortest emphasis.</summary>
     Narrow,
 
     /// <summary>The word holds characters that may look different when drawn again.</summary>
@@ -374,17 +374,20 @@ public static class PageLayout
                 return;
             }
 
-            var bold = measurer.Measure(chunk.Text, chunk.Words, font);
-            var scale = Math.Min(1, (place.Right - place.Left) / bold.InkWidth);
-            if (!(scale >= OverlayLayout.MinimumHorizontalScale))
+            var width = place.Right - place.Left;
+            if (EmphasisFitter.FindLongest(chunk.Text, chunk.Words, wanted =>
+                width >= measurer.Measure(chunk.Text, wanted, font).InkWidth * OverlayLayout.MinimumHorizontalScale)
+                is not { } words)
             {
                 report.Skip(SkipReason.Narrow, chunk.Words.Count);
                 return;
             }
 
+            var bold = measurer.Measure(chunk.Text, words, font);
+            var scale = Math.Min(1, width / bold.InkWidth);
             placed.Add(new PlacedChunk(
                 chunk.Text,
-                chunk.Words,
+                words,
                 mask,
                 place.Left - (bold.InkLeft * scale),
                 baseline,
