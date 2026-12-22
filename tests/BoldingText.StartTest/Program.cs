@@ -219,8 +219,7 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
     PressKeys(0x11, 0x10, 0x78);
     app.WaitForPageStatus(message, stepLimit);
     app.WaitUntil("the message is shown on the screen", TimeSpan.FromSeconds(4), () =>
-        AutomationElement.RootElement
-            .FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"))?
+        FindNotice()?
             .FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "NoticeText"))?
             .Current.Name.StartsWith(message, StringComparison.Ordinal) == true,
         app.DescribePageStatus);
@@ -231,6 +230,12 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
     }
 
     app.WaitUntil("no overlay is left", stepLimit, () => app.FindPageOverlay() == 0);
+
+    // Until then it lies above everything, also above the windows of the next part.
+    app.WaitUntil("the message goes away by itself", TimeSpan.FromSeconds(8), () => FindNotice() is null);
+
+    static AutomationElement? FindNotice() => AutomationElement.RootElement.FindFirst(
+        TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"));
 }
 
 void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(() =>

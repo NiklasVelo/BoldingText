@@ -21,6 +21,9 @@ internal sealed class PageOverlaySwitch(nint ownWindow, Action toggleOwnWindow) 
 
     public void Toggle(EmphasisOptions options, FontWeight weight)
     {
+        // An earlier message is about something else now, and it would cover the text.
+        NoticeWindow.CloseCurrent();
+
         var active = NativeMethods.GetForegroundWindow();
         switch (ToggleDecision.Decide(active, NativeMethods.IsShell(active), ownWindow, _overlay?.Window ?? 0))
         {
