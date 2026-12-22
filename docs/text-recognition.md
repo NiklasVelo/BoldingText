@@ -98,6 +98,9 @@ seen in full height. For each part:
   none is taken for its neighbour. From there on, the usual rules apply.
 - A word directly at the other window is left out, because it could go on below it.
 
+Overlays of BoldingText itself never count as covering, also not the one above the sample text. It stays open and
+transparent while it is switched off.
+
 Nothing is drawn on the covering window, for two reasons: the overlay lies below it, and no drawn area may touch it.
 
 ## Start test

@@ -108,6 +108,20 @@ public class StackingTests
     }
 
     [Fact]
+    public void An_overlay_above_another_window_covers_nothing()
+    {
+        // The sample window covers the right half. Its own overlay is switched off, but still open where the sample window
+        // was before: on the left half.
+        var page = new PixelRect(90, 70, 900, 640);
+        var sample = Window(1, bounds: new PixelRect(528, 101, 560, 420));
+        var itsOverlay = Window(2, bounds: new PixelRect(44, 108, 772, 417)) with { IsOverlay = true };
+        StackedWindow[] above = [Window(Overlay, bounds: page), sample, itsOverlay];
+
+        Assert.Equal([sample], Stacking.FindCovering(above, Overlay, page));
+        Assert.Equal([new PixelRect(528, 101, 462, 420)], Stacking.FindCovered(above, Overlay, page));
+    }
+
+    [Fact]
     public void Only_what_becomes_visible_matters()
     {
         PixelRect[] before = [new(10, 10, 20, 20)];

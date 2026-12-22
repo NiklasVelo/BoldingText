@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using BoldingText.App.Overlay;
 using BoldingText.Core.Geometry;
 using BoldingText.Core.Targets;
 using BoldingText.Core.Tracking;
@@ -103,7 +104,8 @@ internal static class NativeMethods
         for (var count = 0; above != 0 && count < 2000; count++)
         {
             var bounds = GetBounds(above) ?? default;
-            yield return new StackedWindow(above, IsShown(above) && !bounds.IsEmpty, bounds);
+            yield return new StackedWindow(
+                above, IsShown(above) && !bounds.IsEmpty, bounds, OverlayWindow.IsOverlay(above));
             above = GetWindow(above, GwHwndPrevious);
         }
     }

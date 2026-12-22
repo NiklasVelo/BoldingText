@@ -3,7 +3,11 @@ using BoldingText.Core.Geometry;
 namespace BoldingText.Core.Tracking;
 
 /// <summary>A window above the target.</summary>
-public readonly record struct StackedWindow(nint Handle, bool IsVisible, PixelRect Bounds);
+/// <param name="Handle">The window.</param>
+/// <param name="IsVisible">Whether Windows shows it. Its content can still be fully transparent.</param>
+/// <param name="Bounds">Its place on screen.</param>
+/// <param name="IsOverlay">Whether it is an overlay of this app, above whichever window.</param>
+public readonly record struct StackedWindow(nint Handle, bool IsVisible, PixelRect Bounds, bool IsOverlay = false);
 
 /// <summary>
 /// Keeps the overlay in place among the windows. It must not belong to the other program's window (Windows would then
@@ -33,12 +37,16 @@ public static class Stacking
         return false;
     }
 
-    /// <summary>The visible windows that cover a part of the page.</summary>
+    /// <summary>
+    /// The visible windows that cover a part of the page. Overlays never count, not even those above other windows: they
+    /// are transparent, stay open while they are switched off, and may then lie far away from their window. Where one
+    /// draws something, it does so on its own window, and that one counts.
+    /// </summary>
     public static IReadOnlyList<StackedWindow> FindCovering(
         IEnumerable<StackedWindow> aboveTarget, nint overlay, PixelRect page) =>
     [
         .. aboveTarget.Where(window =>
-            window.IsVisible && window.Handle != overlay && !window.Bounds.Intersect(page).IsEmpty),
+            window.IsVisible && !window.IsOverlay && window.Handle != overlay && !window.Bounds.Intersect(page).IsEmpty),
     ];
 
     /// <summary>The areas of the page that other windows cover.</summary>

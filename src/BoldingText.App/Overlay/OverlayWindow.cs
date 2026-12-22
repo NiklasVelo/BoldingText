@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Interop;
@@ -15,6 +16,9 @@ namespace BoldingText.App.Overlay;
 /// </summary>
 internal sealed class OverlayWindow : Window
 {
+    /// <summary>All open overlays. The order of windows is also asked for on worker threads.</summary>
+    private static readonly ConcurrentDictionary<nint, bool> Open = [];
+
     private readonly SceneView _view = new();
     private nint _handle;
 
@@ -37,6 +41,9 @@ internal sealed class OverlayWindow : Window
     }
 
     public nint Handle => _handle;
+
+    /// <summary>Whether a window is an overlay of this app. Can be asked on any thread.</summary>
+    public static bool IsOverlay(nint window) => Open.ContainsKey(window);
 
     /// <summary>Whether anything is drawn.</summary>
     public bool IsDrawn => _view.IsDrawn;
@@ -67,8 +74,16 @@ internal sealed class OverlayWindow : Window
     {
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
+        Open[_handle] = true;
         NativeMethods.MakeClickThrough(_handle);
         HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        // Windows can give the number to another window.
+        Open.TryRemove(_handle, out _);
+        base.OnClosed(e);
     }
 
     /// <summary>Hides the overlay from screen readers; they read the original.</summary>
