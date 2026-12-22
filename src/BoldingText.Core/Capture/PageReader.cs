@@ -39,6 +39,7 @@ public static class PageReader
             return new PageResult(CaptureStatus.Empty);
         }
 
+        var leftOut = 0;
         var lines = new List<(IPageLine Line, PixelRect Bounds)>();
         foreach (var line in page.GetVisibleLines().Take(MaximumLines))
         {
@@ -47,6 +48,10 @@ public static class PageReader
             if (!area.Intersect(bounds).IsEmpty && MayRead(line, area, secret))
             {
                 lines.Add((line, area));
+            }
+            else
+            {
+                leftOut++;
             }
         }
 
@@ -66,7 +71,7 @@ public static class PageReader
         budget.Check();
         var marks = new PageMarks(bounds, page.GetMarks());
         return new PageResult(
-            CaptureStatus.Success, new PageContent(new PageState(bounds, states), runs, secretAreas, marks));
+            CaptureStatus.Success, new PageContent(new PageState(bounds, states), runs, secretAreas, marks, leftOut));
     }
 
     /// <summary>A quick look at whether something moved; null if the page must not be read (any more).</summary>

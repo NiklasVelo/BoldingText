@@ -73,8 +73,12 @@ public sealed record PageMarks(PixelRect Bounds, IReadOnlyList<PixelRect> Rectan
 /// <param name="Runs">The text to emphasise.</param>
 /// <param name="ProtectedAreas">Areas of password fields and of fields that gave no clear answer.</param>
 /// <param name="Marks">For later comparison without reading text.</param>
+/// <param name="LinesLeftOut">
+/// Lines that were not read: outside the view, without one clear place, or with a password field.
+/// </param>
 public sealed record PageContent(
-    PageState State, IReadOnlyList<TextRun> Runs, IReadOnlyList<PixelRect> ProtectedAreas, PageMarks Marks)
+    PageState State, IReadOnlyList<TextRun> Runs, IReadOnlyList<PixelRect> ProtectedAreas, PageMarks Marks,
+    int LinesLeftOut = 0)
 {
     public override string ToString() => $"{nameof(PageContent)} ({Runs.Count} runs)";
 }

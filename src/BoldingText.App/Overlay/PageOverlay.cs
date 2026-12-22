@@ -71,6 +71,8 @@ internal sealed class PageOverlay : IDisposable
 
     private IReadOnlyList<string> _covering = [];
     private PixelRect _caret;
+    private int _linesLeftOut;
+    private string _start = string.Empty;
     private PageContent? _content;
     private IReadOnlyList<PixelRect> _covered = [];
     private PixelRect? _windowBounds;
@@ -131,21 +133,26 @@ internal sealed class PageOverlay : IDisposable
     {
         get
         {
-            var parts = new List<string>
+            var lines = new List<string>
             {
-                FormattableString.Invariant($"last capture {CaptureTime.TotalMilliseconds:0} ms"),
+                FormattableString.Invariant($"last capture: {CaptureTime.TotalMilliseconds:0} ms"),
                 "element: " + (_chosen ?? "none"),
-                "requests: " + _times,
             };
             if (Report is { } report)
             {
-                parts.Insert(1, $"not emphasised: {(report.Shown == report.Total ? "none" : report)}");
-                parts.Add("first word not found: " + (report.FirstMissed ?? "none"));
-                parts.Add("text cursor: " + (_caret.IsEmpty ? "none" : _caret));
-                parts.Add("covering windows: " + (_covering.Count == 0 ? "none" : string.Join(" + ", _covering)));
+                lines.Add($"not emphasised: {(report.Shown == report.Total ? "none" : report)}");
+                lines.Add($"lines left out: {_linesLeftOut}");
+                lines.AddRange(report.Fonts.Select(font => "font: " + font));
+                lines.Add("first word not found: " + (report.FirstMissed ?? "none"));
+                lines.Add("first words drawn: " + _start);
+                lines.Add("text cursor: " + (_caret.IsEmpty ? "none" : _caret));
+                lines.AddRange(_covering.Count == 0
+                    ? ["covering windows: none"]
+                    : _covering.Select(window => "covering window: " + window));
             }
 
-            return string.Join("; ", parts);
+            lines.AddRange(_times.Describe().Select(time => "time for " + time));
+            return string.Join('\n', lines);
         }
     }
 
@@ -367,6 +374,8 @@ internal sealed class PageOverlay : IDisposable
         _covered = capture.Covered;
         _covering = capture.Covering;
         _caret = capture.Caret;
+        _linesLeftOut = capture.Content!.LinesLeftOut;
+        _start = capture.Scene!.DescribeStart();
         _nextMarkCheck = now + MarkInterval;
         PlanTextCheck(now, CaptureTime);
 
@@ -535,7 +544,7 @@ internal sealed class PageOverlay : IDisposable
             {
                 var search = times.Measure("search", () => PageFinder.Find(Window, acceptFields));
                 (_page, _pageIsFirst) = (search.Page, search.IsFirst);
-                _chosen = _page?.Description;
+                _chosen = null;
                 if (_page is null)
                 {
                     return new PageCapture(
@@ -543,6 +552,7 @@ internal sealed class PageOverlay : IDisposable
                 }
             }
 
+            _chosen = _page.Describe();
             _page.Times = times;
             var reading = Read(_page, withLooks: true);
             if (reading.Content is not { } content)

@@ -44,16 +44,20 @@ internal sealed class RequestTimes
         }
     }
 
-    public override string ToString()
+    /// <summary>One line per kind of request.</summary>
+    public IReadOnlyList<string> Describe()
     {
         lock (_lock)
         {
-            var parts = _finished.Select(entry => FormattableString.Invariant(
-                $"{entry.Name} {entry.Total.TotalMilliseconds:0} ms ({entry.Count} times, at most {entry.Longest.TotalMilliseconds:0} ms)"));
-            return string.Join(", ", _current is null
-                ? parts
-                : parts.Append(FormattableString.Invariant(
-                    $"still waiting for {_current} after {Stopwatch.GetElapsedTime(_started).TotalMilliseconds:0} ms")));
+            var lines = _finished.Select(entry => FormattableString.Invariant(
+                $"{entry.Name}: {entry.Total.TotalMilliseconds:0} ms, {entry.Count} requests, longest {entry.Longest.TotalMilliseconds:0} ms")).ToList();
+            if (_current is not null)
+            {
+                lines.Add(FormattableString.Invariant(
+                    $"{_current}: still waiting after {Stopwatch.GetElapsedTime(_started).TotalMilliseconds:0} ms"));
+            }
+
+            return lines;
         }
     }
 }

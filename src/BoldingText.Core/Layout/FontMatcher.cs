@@ -1,6 +1,13 @@
+using System.Globalization;
+using System.Text;
 using BoldingText.Core.Capture;
+using BoldingText.Core.Geometry;
 
 namespace BoldingText.Core.Layout;
+
+/// <param name="Fonts">One font per run; null if none fits.</param>
+/// <param name="Reports">One line per look: what the program says, what was measured and what came out. Holds no text.</param>
+public sealed record FontMatches(IReadOnlyList<TextFont?> Fonts, IReadOnlyList<string> Reports);
 
 /// <summary>
 /// Finds the font size in pixels, and another font if the reported one is missing. Programs disagree on what a point
@@ -24,31 +31,41 @@ public static class FontMatcher
     private static readonly string[] CommonFonts =
         ["Segoe UI", "Arial", "Times New Roman", "Consolas", "Courier New", "Calibri", "Verdana", "Georgia"];
 
-    /// <returns>One font per run; null if none fits.</returns>
-    public static IReadOnlyList<TextFont?> Match(
-        IReadOnlyList<TextRun> runs, double scale, IPageMeasurer measurer)
+    public static FontMatches Match(IReadOnlyList<TextRun> runs, double scale, IPageMeasurer measurer)
     {
         ArgumentNullException.ThrowIfNull(runs);
         ArgumentNullException.ThrowIfNull(measurer);
 
         // All lines of one look together give a better estimate than each alone.
-        var known = runs
+        var known = new Dictionary<ReportedLook, TextFont?>();
+        var reports = new List<string>();
+        foreach (var group in runs
             .Where(run => run.Look?.FontName is not null)
-            .GroupBy(run => run.Look! with { Foreground = null, IsUnderlined = null })
-            .ToDictionary(group => group.Key, group => Match(group.Key, [.. group], scale, measurer));
-        return
-        [
-            .. runs.Select(run => run.Look?.FontName is null
-                ? null
-                : known[run.Look with { Foreground = null, IsUnderlined = null }]),
-        ];
+            .GroupBy(run => run.Look! with { Foreground = null, IsUnderlined = null }))
+        {
+            var (font, report) = Match(group.Key, [.. group], scale, measurer);
+            known[group.Key] = font;
+            reports.Add(report);
+        }
+
+        return new FontMatches(
+            [
+                .. runs.Select(run => run.Look?.FontName is null
+                    ? null
+                    : known[run.Look with { Foreground = null, IsUnderlined = null }]),
+            ],
+            reports);
     }
 
-    private static TextFont? Match(ReportedLook look, List<TextRun> runs, double scale, IPageMeasurer measurer)
+    private static (TextFont? Font, string Report) Match(
+        ReportedLook look, List<TextRun> runs, double scale, IPageMeasurer measurer)
     {
+        var report = new StringBuilder();
+        report.Append(CultureInfo.InvariantCulture, $"{look.FontName}, {look.FontPoints} pt, weight {look.Weight}, italic {look.IsItalic}; {runs.Count} lines: ");
+
         // Tabs and lines without letters say nothing about the size.
         var samples = runs
-            .Select(run => (Text: run.Text.Trim(), run.Bounds))
+            .Select(run => new Sample(run.Text.TrimEnd(), run.Bounds))
             .Where(sample => sample.Text.Count(char.IsLetter) >= MinimumLetters
                 && !sample.Text.Any(char.IsControl))
             .OrderByDescending(sample => sample.Text.Length)
@@ -56,54 +73,86 @@ public static class FontMatcher
             .ToList();
         if (samples.Count == 0)
         {
-            return null;
+            return (null, report.Append("rejected, no line with enough letters").ToString());
         }
 
         var sizes = look.FontPoints is > 0 and var points
             ? new[] { points * 96 / 72 * scale, points * 96 / 72 }
             : [];
 
-        if (measurer.HasFont(look.FontName!))
+        if (!measurer.HasFont(look.FontName!))
         {
-            var fitting = Fit(look.FontName!, mayDiffer: true);
-            if (fitting is not null)
-            {
-                return fitting;
-            }
+            report.Append("not installed; ");
+        }
+        else if (Fit(look.FontName!, isReported: true) is { } fitting)
+        {
+            return (fitting, report.ToString());
         }
 
         // For another font, only the reported size may be used. Otherwise almost any font could be made to fit.
-        return CommonFonts
-            .Where(measurer.HasFont)
-            .Select(name => Fit(name, mayDiffer: false))
-            .FirstOrDefault(font => font is not null);
+        foreach (var name in CommonFonts.Where(name => name != look.FontName && measurer.HasFont(name)))
+        {
+            if (Fit(name, isReported: false) is { } other)
+            {
+                return (other, report.ToString());
+            }
+        }
 
-        TextFont? Fit(string name, bool mayDiffer)
+        return (null, report.Append("rejected").ToString());
+
+        TextFont? Fit(string name, bool isReported)
         {
             const double reference = 100;
             var font = new TextFont(name, reference, look.Weight ?? 400, look.IsItalic == true);
-            var measured = samples.Sum(sample => measurer.Measure(sample.Text, [], font).Advance);
-            if (!(measured > 0))
+
+            // Each line on its own: a program can report the text of a whole paragraph with the place of its only
+            // visible line. Added up, one such line would spoil the estimate for all.
+            var byWidth = samples
+                .Select(sample => (Sample: sample, Size: reference * sample.Bounds.Width / measurer.Measure(sample.Text, [], font).Advance))
+                .Where(entry => double.IsFinite(entry.Size))
+                .OrderBy(entry => entry.Size)
+                .ToList();
+            if (byWidth.Count == 0)
             {
                 return null;
             }
 
+            var width = byWidth[byWidth.Count / 2].Size;
             var heights = samples.Select(sample => sample.Bounds.Height).Order().ToList();
-            var byWidth = reference * samples.Sum(sample => sample.Bounds.Width) / measured;
-            var byHeight = reference * heights[heights.Count / 2] / measurer.GetLineHeight(font);
+            var height = reference * heights[heights.Count / 2] / measurer.GetLineHeight(font);
+            var tolerance = isReported ? SizeTolerance : SizeTolerance / 3;
+
+            TextFont? result = null;
             foreach (var size in sizes)
             {
-                var stretch = byWidth / size;
-                if (Math.Abs(stretch - 1) <= (mayDiffer ? SizeTolerance : SizeTolerance / 3)
-                    || (mayDiffer && stretch is > 1 and <= MaximumStretch && Math.Abs((byHeight / size) - 1) <= HeightTolerance / 2))
+                var fitting = byWidth.Count(entry => Math.Abs((entry.Size / size) - 1) <= tolerance);
+                var stretch = width / size;
+                if (fitting * 2 >= byWidth.Count
+                    || (isReported && stretch is > 1 and <= MaximumStretch && Math.Abs((height / size) - 1) <= HeightTolerance / 2))
                 {
-                    return font with { Size = size };
+                    result = font with { Size = size };
+                    break;
                 }
             }
 
-            return mayDiffer && Math.Abs((byWidth / byHeight) - 1) <= HeightTolerance
-                ? font with { Size = byWidth }
-                : null;
+            result ??= isReported && Math.Abs((width / height) - 1) <= HeightTolerance ? font with { Size = width } : null;
+            if (isReported || result is not null)
+            {
+                var (shortest, longest) = (byWidth[0], byWidth[^1]);
+                report.Append(CultureInfo.InvariantCulture, $"{name} by width {width:0.0} px (of {byWidth.Count} lines, {shortest.Size:0.0} to {longest.Size:0.0}), ");
+                report.Append(CultureInfo.InvariantCulture, $"by height {height:0.0} px, limits {tolerance:P1} of the reported size or {HeightTolerance:P0} between both; ");
+                report.Append(CultureInfo.InvariantCulture, $"smallest from {shortest.Sample.Text.Length} characters on {shortest.Sample.Bounds.Width:0} x {shortest.Sample.Bounds.Height:0} px; ");
+                report.Append(result is null
+                    ? "does not fit; "
+                    : string.Create(CultureInfo.InvariantCulture, $"used with {result.Size:0.00} px"));
+            }
+
+            return result;
         }
+    }
+
+    private readonly record struct Sample(string Text, PixelRect Bounds)
+    {
+        public override string ToString() => $"{nameof(Sample)} ({Text.Length} characters)";
     }
 }

@@ -27,8 +27,8 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 
     public AutomationElement Element { get; } = element;
 
-    /// <summary>What was chosen, for finding problems. Holds no text.</summary>
-    public string Description { get; } = Describe(element.Current);
+    /// <summary>What was chosen and where it is now, for finding problems. Holds no text.</summary>
+    public string Describe() => Describe(Element.Current);
 
     /// <summary>The times since they were last replaced.</summary>
     public RequestTimes Times { get; set; } = new();
@@ -225,20 +225,9 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
                 continue;
             }
 
-            var rectangles = GetRectangles(range);
-            if (rectangles.Count == 0)
-            {
-                continue;
-            }
-
-            if (IsOneLine(rectangles))
-            {
-                lines.Add(new Line(range, rectangles, times: Times));
-            }
-            else
-            {
-                lines.AddRange(Split(range, TextUnit.Line).Where(line => line.GetRectangles().Count > 0));
-            }
+            // Always split: only lines in view have a rectangle, so a single one can also mean a long paragraph of which
+            // a single line is in view.
+            lines.AddRange(Split(range, TextUnit.Line).Where(line => line.GetRectangles().Count > 0));
 
             if (lines.Count >= PageReader.MaximumLines)
             {

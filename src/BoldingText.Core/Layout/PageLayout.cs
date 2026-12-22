@@ -1,3 +1,4 @@
+using System.Globalization;
 using BoldingText.Core.Capture;
 using BoldingText.Core.Formatting;
 using BoldingText.Core.Geometry;
@@ -101,6 +102,9 @@ public sealed class LayoutReport
 
     public int Total => Shown + _skipped.Sum();
 
+    /// <summary>How the font of each look was chosen or why it was rejected. Holds no text.</summary>
+    public IReadOnlyList<string> Fonts { get; init; } = [];
+
     /// <summary>Whether so much was not found on screen that the picture was probably taken too early.</summary>
     public bool LooksUnfinished
     {
@@ -125,6 +129,13 @@ public sealed class LayoutReport
 public sealed record PageScene(PixelRect Bounds, IReadOnlyList<PlacedChunk> Chunks, LayoutReport Report)
 {
     public override string ToString() => $"{nameof(PageScene)} ({Chunks.Count} chunks)";
+
+    /// <summary>
+    /// How the first words are drawn, relative to the page, so that two captures can be compared. Holds no text.
+    /// </summary>
+    public string DescribeStart() => string.Join(" | ", Chunks.Take(3).Select(chunk => string.Create(
+        CultureInfo.InvariantCulture,
+        $"left {chunk.Left - Bounds.Left:0.00} baseline {chunk.Baseline - Bounds.Top:0} narrowed {chunk.HorizontalScale:0.000} size {chunk.Font.Size:0.00} on {chunk.Background}")));
 }
 
 /// <summary>
@@ -176,8 +187,8 @@ public static class PageLayout
             image.Blank(area);
         }
 
-        var report = new LayoutReport();
-        var fonts = FontMatcher.Match(content.Runs, scale, measurer);
+        var (fonts, fontReports) = FontMatcher.Match(content.Runs, scale, measurer);
+        var report = new LayoutReport { Fonts = fontReports };
         var placed = new List<PlacedChunk>();
         for (var i = 0; i < content.Runs.Count; i++)
         {
@@ -352,12 +363,27 @@ public static class PageLayout
         /// </summary>
         private Found?[] Find(IReadOnlyList<TextChunk> chunks)
         {
-            var result = new Found?[chunks.Count];
             var ink = FindInkColumns();
-            var minimumGap = Math.Max(2, _space * 0.45);
-            var gaps = FindGaps(ink, minimumGap);
+            var gaps = FindGaps(ink, Math.Max(2, _space * 0.45));
+            var first = Array.IndexOf(ink, true);
+            var found = Find(chunks, ink, gaps, first);
+            if (first < 0 || found[0] is not null)
+            {
+                return found;
+            }
 
-            var position = Array.IndexOf(ink, true);
+            // The text before this one can reach into the line, above all if it is italic. Skip it if that helps.
+            var leading = run.Text.Length - run.Text.TrimStart().Length;
+            var expected = (int)(run.Bounds.Left - area.Left + (leading * _space));
+            var other = Array.IndexOf(ink, true, Math.Clamp(expected, 0, ink.Length));
+            var again = Find(chunks, ink, gaps, other);
+            return again.Count(place => place is not null) > found.Count(place => place is not null) ? again : found;
+        }
+
+        private Found?[] Find(
+            IReadOnlyList<TextChunk> chunks, bool[] ink, List<(int Start, int End)> gaps, int position)
+        {
+            var result = new Found?[chunks.Count];
             for (var i = 0; i < chunks.Count && position >= 0 && position < ink.Length; i++)
             {
                 var metrics = measurer.Measure(chunks[i].Text, Plain, font);

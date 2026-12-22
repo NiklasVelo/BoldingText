@@ -206,6 +206,46 @@ public class PageLayoutTests
     }
 
     [Fact]
+    public void One_line_with_the_text_of_a_whole_paragraph_does_not_spoil_the_others()
+    {
+        // Browsers report no place for lines out of view. What is left looks like one line with far too much text.
+        var visible = Draw("only this line is in view", 140);
+        var scene = Arrange(
+        [
+            Draw("The quick brown fox jumps", 50),
+            Draw("over the lazy dog again", 80),
+            visible with { Text = string.Join(' ', Enumerable.Repeat(visible.Text, 6)) },
+        ]);
+
+        Assert.True(scene.Report.Shown >= 10);
+        Assert.Equal(0, scene.Report[SkipReason.Font]);
+        Assert.Contains("used with 20.00 px", Assert.Single(scene.Report.Fonts), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Says_why_a_font_was_rejected()
+    {
+        var run = Draw("The quick brown fox");
+        var scene = Arrange([run with { Bounds = run.Bounds with { Width = 90 } }]);
+
+        var report = Assert.Single(scene.Report.Fonts);
+        Assert.Contains("Block, 15 pt", report, StringComparison.Ordinal);
+        Assert.Contains("by width 9.5 px", report, StringComparison.Ordinal);
+        Assert.EndsWith("rejected", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("quick", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ignores_letters_of_the_text_before_that_reach_into_the_line()
+    {
+        // As after italic text: the line starts with a space, and the last letter before leans into it.
+        var run = Draw(" too much");
+        _canvas.Fill(new PixelRect(69, 52, 3, 14), Black);
+
+        Assert.Equal(["too", "much"], Arrange([run]).Chunks.Select(chunk => chunk.Text));
+    }
+
+    [Fact]
     public void Measures_the_size_if_the_reported_one_is_wrong()
     {
         var scene = Arrange([Draw("The quick brown fox", look: Look with { FontPoints = 99 })]);
