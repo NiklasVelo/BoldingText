@@ -16,5 +16,6 @@
     <!-- The start test runs only on Windows, but how it compares pictures and sums up can be tested anywhere. -->
     <Compile Include="..\BoldingText.StartTest\Picture.cs" Link="Picture.cs" />
     <Compile Include="..\BoldingText.StartTest\LogReport.cs" Link="LogReport.cs" />
+    <Compile Include="..\..\tools\BoldingText.Pack\Package.cs" Link="Package.cs" />
   </ItemGroup>
 </Project>

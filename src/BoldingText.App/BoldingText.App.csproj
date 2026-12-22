@@ -29,4 +29,16 @@
     <!-- Every copy that is passed on has to contain the licence. -->
     <None Include="..\..\LICENSE;..\..\NOTICE" CopyToPublishDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+
+  <!-- A self-contained copy also contains .NET, whose licences have to come with it. ASP.NET Core is not in it. -->
+  <Target Name="AddRuntimeLicences" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_ShippedPack Include="@(ResolvedRuntimePack)" Condition="!$([System.String]::Copy('%(NuGetPackageId)').Contains('AspNetCore'))" />
+      <_RuntimeLicence Include="%(_ShippedPack.PackageDirectory)/LICENSE*;%(_ShippedPack.PackageDirectory)/THIRD-PARTY-NOTICES*"
+                       Pack="%(_ShippedPack.NuGetPackageId)" />
+      <ResolvedFileToPublish Include="@(_RuntimeLicence)" CopyToPublishDirectory="PreserveNewest"
+                             RelativePath="licenses/%(_RuntimeLicence.Pack)/%(Filename)%(Extension)" />
+    </ItemGroup>
+    <Error Condition="'@(_RuntimeLicence)' == ''" Text="The licences of the .NET runtime were not found." />
+  </Target>
 </Project>

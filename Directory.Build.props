@@ -3,6 +3,7 @@
     <Product>BoldingText</Product>
     <Authors>NiklasVelo</Authors>
     <Copyright>Copyright 2026 NiklasVelo</Copyright>
+    <!-- The only place for the version. The files, the name of the download and the release take it from here. -->
     <Version>0.1.0</Version>
   </PropertyGroup>
 
@@ -19,5 +20,10 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- Keeps local folder names out of the binaries and their debug information. -->
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+    <!-- The same source has to give the same files, whether it comes from a clone, a fork or a ZIP. So nothing about the
+         Git repository goes into them. See docs/reproducible-builds.md. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

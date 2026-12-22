@@ -7,4 +7,7 @@
     <Project Path="tests/BoldingText.Core.Tests/BoldingText.Core.Tests.csproj" />
     <Project Path="tests/BoldingText.StartTest/BoldingText.StartTest.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/BoldingText.Pack/BoldingText.Pack.csproj" />
+  </Folder>
 </Solution>
