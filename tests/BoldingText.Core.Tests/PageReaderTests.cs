@@ -126,6 +126,18 @@ public class PageReaderTests
     }
 
     [Fact]
+    public void Leaves_out_a_line_of_which_only_a_remnant_is_in_view()
+    {
+        var page = new FakePage("in view", new string('x', 115)) { Remnant = 1 };
+
+        var content = Read(page).Content!;
+
+        Assert.Equal("in view", Assert.Single(content.Runs).Text);
+        Assert.Single(content.State.Lines);
+        Assert.StartsWith("out of view, 115 characters", Assert.Single(content.LeftOut!), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Reports_a_page_without_text()
     {
         Assert.Equal(CaptureStatus.Empty, Read(new FakePage()).Status);
@@ -207,6 +219,9 @@ public class PageReaderTests
 
         public int Mixed { get; init; } = -1;
 
+        /// <summary>The line that comes with a rectangle one pixel wide.</summary>
+        public int Remnant { get; init; } = -1;
+
         public Action? AfterCall { get; init; }
 
         public List<string> Calls { get; } = [];
@@ -214,7 +229,7 @@ public class PageReaderTests
         public bool? IsPassword => Log("IsPassword", Password);
 
         public PixelRect RectangleOf(int line) =>
-            new(Bounds.Left + 10, Bounds.Top + 10 - Scrolled + (line * 20), 300, 18);
+            new(Bounds.Left + 10, Bounds.Top + 10 - Scrolled + (line * 20), line == Remnant ? 1 : 300, 18);
 
         public PixelRect GetBounds() => Log("GetBounds", Bounds);
 

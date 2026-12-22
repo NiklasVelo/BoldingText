@@ -39,27 +39,37 @@ public static class PageReader
             return new PageResult(CaptureStatus.Empty);
         }
 
-        var leftOut = 0;
+        var leftOut = new List<string>();
         var lines = new List<(IPageLine Line, PixelRect Bounds)>();
         foreach (var line in page.GetVisibleLines().Take(MaximumLines))
         {
             budget.Check();
-            var area = Join(line.GetRectangles());
+            var area = LinePlace.Find(line.GetRectangles());
             if (!area.Intersect(bounds).IsEmpty && MayRead(line, area, secret))
             {
                 lines.Add((line, area));
             }
             else
             {
-                leftOut++;
+                leftOut.Add("no clear place or not allowed, reported " + string.Join(" + ", line.GetRectangles()));
             }
         }
 
         var states = new List<PageLineState>(lines.Count);
+        var kept = new List<(IPageLine Line, PixelRect Bounds)>(lines.Count);
         foreach (var (line, area) in lines)
         {
             budget.Check();
-            states.Add(new PageLineState(line.GetText(), area));
+            var text = line.GetText();
+            if (LinePlace.HasRoomFor(text, area))
+            {
+                states.Add(new PageLineState(text, area));
+                kept.Add((line, area));
+            }
+            else
+            {
+                leftOut.Add($"out of view, {text.Length} characters at {area}");
+            }
         }
 
         if (states.All(state => string.IsNullOrWhiteSpace(state.Text)))
@@ -67,7 +77,7 @@ public static class PageReader
             return new PageResult(CaptureStatus.Empty);
         }
 
-        var runs = withLooks ? FindRuns(page, lines, states, budget) : [];
+        var runs = withLooks ? FindRuns(page, kept, states, budget) : [];
         budget.Check();
         var marks = new PageMarks(bounds, page.GetMarks());
         return new PageResult(
@@ -106,10 +116,11 @@ public static class PageReader
             foreach (var piece in page.SplitByLook(lines[i].Line))
             {
                 budget.Check();
-                var area = Join(piece.GetRectangles());
-                if (!area.IsEmpty)
+                var area = LinePlace.Find(piece.GetRectangles());
+                var text = area.IsEmpty ? string.Empty : piece.GetText();
+                if (!area.IsEmpty && LinePlace.HasRoomFor(text, area))
                 {
-                    runs.Add(new TextRun(piece.GetText(), area, page.GetLook(piece, piece)));
+                    runs.Add(new TextRun(text, area, page.GetLook(piece, piece)));
                 }
             }
         }
@@ -128,37 +139,5 @@ public static class PageReader
         }
 
         return true;
-    }
-
-    /// <summary>One rectangle around the pieces of a line; empty if they do not lie side by side.</summary>
-    private static PixelRect Join(IReadOnlyList<PixelRect> pieces)
-    {
-        PixelRect all = default;
-        foreach (var piece in pieces)
-        {
-            if (piece.IsEmpty)
-            {
-                continue;
-            }
-
-            if (all.IsEmpty)
-            {
-                all = piece;
-                continue;
-            }
-
-            var common = Math.Min(all.Bottom, piece.Bottom) - Math.Max(all.Top, piece.Top);
-            if (common < Math.Min(all.Height, piece.Height) / 2)
-            {
-                return default;
-            }
-
-            var left = Math.Min(all.Left, piece.Left);
-            var top = Math.Min(all.Top, piece.Top);
-            all = new PixelRect(
-                left, top, Math.Max(all.Right, piece.Right) - left, Math.Max(all.Bottom, piece.Bottom) - top);
-        }
-
-        return all;
     }
 }

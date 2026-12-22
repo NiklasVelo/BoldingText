@@ -27,7 +27,8 @@ window and the scheduler.
    one for the text. Fonts are asked for all lines at once and split up only where they differ (`LookResolver`).
    - **Browsers based on Chromium** are asked for the elements in view, level by level (`VisibleTextWalk`). Whatever lies
      outside the view is not opened, and neither is anything that could be a password. Each text found is then split
-     into its lines.
+     into its lines. The browser also reports the end of the line before, one pixel wide, and nothing for lines out of
+     view; `LinePlace` tells such remnants from lines.
    - **Other programs** are asked for their visible text ranges and, with one request, for all fields.
 3. **Take a picture** (`ScreenCapture`). Copies the text area of the screen into memory while the overlay is empty. Areas
    of password fields are erased from the copy. If anything moved since the reading, everything is thrown away.
@@ -118,6 +119,7 @@ parts, and all of them run even if one fails:
   change by a single pixel.
 - **Closing:** the app ends with exit code 0.
 
+Lines cut off at the edge of the page are not counted: nobody can read them there, and they stay as they are on purpose.
 Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
 Pictures show only what the window draws itself: its rectangle also includes invisible borders, through which the windows
 behind it can be seen.

@@ -38,6 +38,7 @@ These words keep their original look on purpose:
 - text in fonts that are not installed, which includes many web fonts,
 - words with emoji, and scripts without upper and lower case, such as Arabic, Hebrew, Chinese, Japanese, Korean or Thai,
 - numbers and addresses,
+- lines that are cut off at the edge of the window,
 - password fields, and in programs other than browsers also the line around them.
 
 Known problems:

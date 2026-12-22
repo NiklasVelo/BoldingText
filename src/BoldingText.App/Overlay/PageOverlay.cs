@@ -71,7 +71,7 @@ internal sealed class PageOverlay : IDisposable
 
     private IReadOnlyList<string> _covering = [];
     private PixelRect _caret;
-    private int _linesLeftOut;
+    private IReadOnlyList<string> _leftOut = [];
     private string _start = string.Empty;
     private PageContent? _content;
     private IReadOnlyList<PixelRect> _covered = [];
@@ -141,7 +141,8 @@ internal sealed class PageOverlay : IDisposable
             if (Report is { } report)
             {
                 lines.Add($"not emphasised: {(report.Shown == report.Total ? "none" : report)}");
-                lines.Add($"lines left out: {_linesLeftOut}");
+                lines.AddRange(report.Problems.Select(problem => "problem: " + problem));
+                lines.AddRange(_leftOut.Take(10).Select(line => "left out: " + line));
                 lines.AddRange(report.Fonts.Select(font => "font: " + font));
                 lines.Add("first word not found: " + (report.FirstMissed ?? "none"));
                 lines.Add("first words drawn: " + _start);
@@ -374,7 +375,7 @@ internal sealed class PageOverlay : IDisposable
         _covered = capture.Covered;
         _covering = capture.Covering;
         _caret = capture.Caret;
-        _linesLeftOut = capture.Content!.LinesLeftOut;
+        _leftOut = capture.Content!.LeftOut ?? [];
         _start = capture.Scene!.DescribeStart();
         _nextMarkCheck = now + MarkInterval;
         PlanTextCheck(now, CaptureTime);

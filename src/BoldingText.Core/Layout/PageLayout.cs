@@ -88,11 +88,16 @@ public enum SkipReason
 
     /// <summary>Another window covers the word.</summary>
     Covered,
+
+    /// <summary>The line is cut off at the edge of the page; nobody can read it there. Does not count.</summary>
+    Cut,
 }
 
 /// <summary>How many words were emphasised and why others were not. Holds no text.</summary>
 public sealed class LayoutReport
 {
+    private const int MaximumProblems = 15;
+    private readonly List<string> _problems = [];
     private readonly int[] _skipped = new int[Enum.GetValues<SkipReason>().Length];
 
     public int Shown { get; private set; }
@@ -100,7 +105,11 @@ public sealed class LayoutReport
     /// <summary>Where the first word is that was not found on screen; null if there is none. Holds no text.</summary>
     public string? FirstMissed { get; internal set; }
 
-    public int Total => Shown + _skipped.Sum();
+    /// <summary>All words that can be read on screen.</summary>
+    public int Total => Shown + _skipped.Sum() - this[SkipReason.Cut];
+
+    /// <summary>What was found in lines with words that were not emphasised. Holds no text.</summary>
+    public IReadOnlyList<string> Problems => _problems;
 
     /// <summary>How the font of each look was chosen or why it was rejected. Holds no text.</summary>
     public IReadOnlyList<string> Fonts { get; init; } = [];
@@ -120,6 +129,21 @@ public sealed class LayoutReport
     public override string ToString() => string.Join(
         ", ",
         Enum.GetValues<SkipReason>().Where(reason => this[reason] > 0).Select(reason => $"{reason}: {this[reason]}"));
+
+    /// <summary>Takes a snapshot, so that the words skipped in one line can be told from the others.</summary>
+    internal int[] CountSkipped() => [.. _skipped];
+
+    internal void AddProblem(int[] before, Func<string> describe)
+    {
+        var reasons = Enum.GetValues<SkipReason>()
+            .Where(reason => this[reason] > before[(int)reason])
+            .Select(reason => $"{reason} {this[reason] - before[(int)reason]}")
+            .ToList();
+        if (reasons.Count > 0 && _problems.Count < MaximumProblems)
+        {
+            _problems.Add($"{string.Join(", ", reasons)}: {describe()}");
+        }
+    }
 
     internal void AddShown(int words) => Shown += words;
 
@@ -212,15 +236,29 @@ public static class PageLayout
             {
                 report.Skip(SkipReason.Font, words);
             }
+            else if (IsCut(run.Bounds, content.State.Bounds, measurer.GetLineHeight(font)))
+            {
+                report.Skip(SkipReason.Cut, words);
+            }
             else
             {
                 var line = new LineMatcher(run, font, FindArea(content.Runs, i, font, image, measurer), image, caret, measurer);
+                var before = report.CountSkipped();
                 line.Place(chunks, content.State.Bounds, coveredAreas, placed, report);
+                report.AddProblem(before, () =>
+                    $"line at {run.Bounds}, {words} words, {TextColors.Describe(image, FindArea(content.Runs, i, font, image, measurer), look.Foreground)}");
             }
         }
 
         return new PageScene(content.State.Bounds.Round(), placed, report);
     }
+
+    /// <summary>
+    /// Whether only a part of the line's height is in view. The limit leaves room for programs that report the font
+    /// size as the height.
+    /// </summary>
+    private static bool IsCut(PixelRect line, PixelRect page, double lineHeight) =>
+        (line.Top <= page.Top + 1 || line.Bottom >= page.Bottom - 1) && line.Height < lineHeight * 0.85;
 
     /// <summary>
     /// The pixels that belong to the line. Some programs report only the font size as its height, so it is extended

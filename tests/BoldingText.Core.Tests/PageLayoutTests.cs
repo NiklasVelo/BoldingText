@@ -223,6 +223,38 @@ public class PageLayoutTests
     }
 
     [Fact]
+    public void Lines_cut_off_at_the_edge_do_not_count()
+    {
+        var whole = Draw("a whole line here", 50);
+        var cut = Draw("cut off at the edge", 205);
+        var scene = Arrange([whole, cut with { Bounds = cut.Bounds with { Top = 224, Height = 6 } }]);
+
+        Assert.Equal((4, 4), (scene.Report.Shown, scene.Report.Total));
+        Assert.Equal(5, scene.Report[SkipReason.Cut]);
+    }
+
+    [Fact]
+    public void A_low_line_inside_the_page_still_counts()
+    {
+        var run = Draw("low line inside the page", 100);
+        var scene = Arrange([Draw("a whole line here", 50), run with { Bounds = run.Bounds with { Height = 6 } }]);
+        Assert.Equal(9, scene.Report.Total);
+    }
+
+    [Fact]
+    public void Says_what_was_measured_in_a_line_that_was_rejected()
+    {
+        var pale = new Rgb(200, 200, 200);
+        var report = Arrange([Draw("Too pale", 120, pale, look: Look with { Foreground = pale })]).Report;
+
+        var problem = Assert.Single(report.Problems);
+        Assert.StartsWith("Color 2: line at", problem, StringComparison.Ordinal);
+        Assert.Contains("background #FFFFFF fills", problem, StringComparison.Ordinal);
+        Assert.Contains("strongest #C8C8C8, contrast 55 (needs 80), reported #C8C8C8", problem, StringComparison.Ordinal);
+        Assert.DoesNotContain("pale", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Says_why_a_font_was_rejected()
     {
         var run = Draw("The quick brown fox");

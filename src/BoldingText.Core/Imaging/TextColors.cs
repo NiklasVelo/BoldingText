@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace BoldingText.Core.Imaging;
 
 /// <summary>
@@ -14,13 +16,35 @@ public static class TextColors
 
     private const int Tolerance = 40;
 
+    /// <summary>Everything the decisions about a line's colours depend on, for finding problems.</summary>
+    public static string Describe(ScreenImage image, PixelArea area, Rgb? reported)
+    {
+        if (area.IsEmpty)
+        {
+            return "outside the picture";
+        }
+
+        var (background, share) = MeasureBackground(image, area);
+        var strongest = FindStrongest(image, area, background);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"background {background} fills {share:P0} (needs {MinimumBackgroundShare:P0}), strongest {strongest}, contrast {strongest.DistanceTo(background)} (needs {MinimumContrast}), reported {(reported is { } color ? color : "none")}");
+    }
+
     /// <summary>The single colour behind the text, or null if there is a picture, a gradient or several colours.</summary>
     public static Rgb? FindBackground(ScreenImage image, PixelArea area, double minimumShare = MinimumBackgroundShare)
+    {
+        var (color, share) = MeasureBackground(image, area);
+        return share > 0 && share >= minimumShare ? color : null;
+    }
+
+    /// <summary>The most frequent colour and the share of the area it fills, from 0 to 1.</summary>
+    public static (Rgb Color, double Share) MeasureBackground(ScreenImage image, PixelArea area)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (area.IsEmpty)
         {
-            return null;
+            return default;
         }
 
         var counts = new Dictionary<Rgb, int>();
@@ -40,7 +64,7 @@ public static class TextColors
             }
         }
 
-        return most >= (double)area.Width * area.Height * minimumShare ? best : null;
+        return (best, most / ((double)area.Width * area.Height));
     }
 
     /// <summary>
