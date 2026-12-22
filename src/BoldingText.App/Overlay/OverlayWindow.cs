@@ -1,0 +1,118 @@
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Interop;
+using System.Windows.Media;
+using BoldingText.App.Interop;
+using BoldingText.Core.Geometry;
+using BoldingText.Core.Layout;
+
+namespace BoldingText.App.Overlay;
+
+/// <summary>
+/// The transparent window above the text. It belongs to the target window, so Windows keeps it directly above that
+/// window, below everything that covers it, and hides both together.
+/// </summary>
+internal sealed class OverlayWindow : Window
+{
+    private readonly SceneView _view = new();
+    private nint _handle;
+
+    public OverlayWindow(Window owner)
+    {
+        Owner = owner;
+        Title = string.Empty;
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Focusable = false;
+        IsHitTestVisible = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Width = 1;
+        Height = 1;
+        Content = _view;
+    }
+
+    public double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
+
+    /// <summary>Moves the window to a place given in physical pixels.</summary>
+    public void Place(PixelRect bounds) => NativeMethods.Place(_handle, bounds.Round());
+
+    public void ShowScene(OverlayScene scene, WordRenderer renderer)
+    {
+        Place(scene.ScreenBounds);
+        _view.Set(scene, renderer);
+    }
+
+    /// <summary>Makes the window fully transparent. It stays open, which avoids any effect on focus and order.</summary>
+    public void Clear() => _view.Set(null, null);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _handle = new WindowInteropHelper(this).Handle;
+        NativeMethods.MakeClickThrough(_handle);
+        HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+    }
+
+    /// <summary>Hides the overlay from screen readers; they read the original.</summary>
+    protected override AutomationPeer? OnCreateAutomationPeer() => null;
+
+    private static nint OnMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        switch (message)
+        {
+            case NativeMethods.WmNcHitTest:
+                handled = true;
+                return NativeMethods.HtTransparent;
+            case NativeMethods.WmMouseActivate:
+                handled = true;
+                return NativeMethods.MaNoActivate;
+            default:
+                return 0;
+        }
+    }
+
+    private sealed class SceneView : FrameworkElement
+    {
+        private OverlayScene? _scene;
+        private WordRenderer? _renderer;
+
+        public SceneView()
+        {
+            IsHitTestVisible = false;
+            ClipToBounds = true;
+            RenderOptions.SetEdgeMode(this, EdgeMode.Aliased);
+
+            // Transparent windows fall back to grey text; behind every word there is a solid mask, so this is safe.
+            RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
+        }
+
+        public void Set(OverlayScene? scene, WordRenderer? renderer)
+        {
+            if (scene is null && _scene is null)
+            {
+                return;
+            }
+
+            _scene = scene;
+            _renderer = renderer;
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            if (_scene is null || _renderer is null)
+            {
+                return;
+            }
+
+            foreach (var word in _scene.Words)
+            {
+                _renderer.Draw(drawingContext, word, _scene.FontSize);
+            }
+        }
+    }
+}

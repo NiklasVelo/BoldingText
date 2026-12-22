@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/BoldingText.Core/BoldingText.Core.csproj" />
+    <Project Path="src/BoldingText.App/BoldingText.App.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BoldingText.Core.Tests/BoldingText.Core.Tests.csproj" />
