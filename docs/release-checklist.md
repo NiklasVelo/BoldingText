@@ -42,11 +42,13 @@ is used every day, and the ZIP from the trial run.
 - [ ] A password field stays untouched.
 - [ ] Text recognition: in a program that does not share its text, the words become bold after a few seconds, and old
       bold letters are gone soon after scrolling. A password field in such a window stays untouched.
-- [ ] A window that does not say what it shows, such as a remote desktop, only leads to the message. The same in a
-      selected area.
+- [ ] A window that does not say what it shows, such as a remote desktop or a game, only leads to the message. In an area
+      selected there, the hint comes first, and the words become bold after it has gone. Lifting the area while the hint is
+      there keeps everything as it is. The hint does not come back when the window changes.
+- [ ] A program that runs as administrator only leads to a message, also with a selected area.
 - [ ] Without a Windows language pack for text recognition, the message says so.
 - [ ] The area: draw it with **Ctrl+Shift+F10**, cancel with **Esc**, lift it, and the same from the menu near the clock.
-      Also on a second monitor. After **Quit** and a new start, it is gone.
+      Also on a second monitor. Another window is emphasised as a whole; back in the first, the area is still there. After **Quit** and a new start, it is gone.
 - [ ] A window that half covers the text: the visible part of the lines stays bold, and nothing is drawn on that window.
 - [ ] Read with it for a while. It does not get in the way, and the PC stays fast.
 - [ ] After **Quit**, the bold letters and the symbol are gone.

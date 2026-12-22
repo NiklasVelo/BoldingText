@@ -20,8 +20,9 @@ settings; BoldingText keeps running. The symbol has a menu with on/off, an area,
 again also brings the settings back.
 
 To emphasise only a part of the screen, press **Ctrl+Shift+F10** and draw the area with the mouse (Esc cancels). The same
-shortcut lifts it again. The area stays in its place on the screen when windows move, until
-you lift it or quit BoldingText.
+shortcut lifts it again. The area counts only for the window you were in when you drew it; other windows are emphasised as
+a whole. It stays in its place on the screen when that window moves, until you lift it, close the window or quit
+BoldingText.
 
 | Setting | Values |
 | --- | --- |
@@ -57,7 +58,8 @@ recognition of Windows finds it in such a picture.
 | Notepad, Microsoft Edge with ordinary web pages | Made for these; the start test on Windows checks them |
 | Other browsers based on Chromium, other programs that share their text | May work; not tested |
 | Programs that share no text, but say what they show | Text recognition (OCR) of Windows takes over after a few seconds; needs its language pack |
-| Programs that do not even say what they show, such as games and remote desktops; programs that run as administrator | Does not work, not even in a selected area, because a password could not be ruled out; a message says so |
+| Programs that do not even say what they show, such as games and remote desktops | Only in an area you select yourself, after a short hint: password fields cannot be recognised there |
+| Programs that run as administrator | Does not work, not even in a selected area; a message says so |
 | Text in pictures and scanned documents | Only in windows without other text, and only on a plain background |
 
 These words keep their original look on purpose:
@@ -91,9 +93,14 @@ is a reading preference, not a medical or therapeutic product.
   The only file BoldingText writes holds the settings.
 - Text recognition works on your computer, too. Password fields, and everything that could be one, are erased from the
   picture before; see [docs/text-recognition.md](docs/text-recognition.md).
+- One exception, only if you choose it: some programs, such as games and remote desktops, do not say what they show. If you
+  select an area in such a window, a password that can be seen in it is read like any other text. BoldingText tells you so
+  before it reads anything there. That text stays in memory on your computer, too. Password fields that are known are still
+  left out.
 - Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
   on web pages it asks this for every element in view. Unless the answer is a clear "no", the text of the element is not
-  read. Text recognition also accepts elements that take no input, such as labels and pictures.
+  read. Text recognition also accepts elements that take no input, such as labels and pictures, and the area you have
+  selected in a window that does not say what it shows.
 
 ## Build and run
 

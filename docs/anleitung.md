@@ -55,8 +55,10 @@ Wechselst du das Fenster, wandern die fetten Buchstaben mit.
 
 **Esc** bricht ab. Mit **Strg+Umschalt+F10** hebst du den Bereich wieder auf.
 
-Der Bereich bleibt an seiner Stelle auf dem Bildschirm, auch wenn du das Fenster verschiebst. Er gilt, bis du ihn
-aufhebst oder BoldingText beendest.
+Der Bereich gilt nur für das Fenster, in dem du gerade warst. In anderen Fenstern wird alles fett.
+
+Er bleibt an seiner Stelle auf dem Bildschirm, auch wenn du das Fenster verschiebst. Er gilt, bis du ihn aufhebst, das
+Fenster schließt oder BoldingText beendest.
 
 Es geht auch mit einem Rechtsklick auf das Symbol neben der Uhr: **Select an area…** wählt einen Bereich, **Lift the
 selected area** hebt ihn auf.
@@ -73,7 +75,17 @@ des Fensters. Das beginnt nach ein paar Sekunden von selbst.
 - Passwortfelder sind ausgenommen.
 
 Manche Fenster sagen gar nicht, was sie zeigen, zum Beispiel Spiele und Remotedesktops. Dort könnte ein Passwort stehen,
-ohne dass BoldingText es merkt. Deshalb wird dort **nichts fett**, auch nicht in einem gewählten Bereich.
+ohne dass BoldingText es merkt. Deshalb wird dort von selbst nichts fett.
+
+Du kannst dort aber mit **Strg+Umschalt+F10** selbst **einen Bereich wählen**. Dann wird der Text darin fett.
+
+- Vorher kommt eine kurze Meldung auf Englisch. Sie sagt: Passwortfelder lassen sich hier nicht erkennen.
+- **Ein sichtbares Passwort im Bereich wird mitgelesen.** Es bleibt auf deinem Computer und wird nicht gespeichert.
+- Möchtest du das nicht, drücke **Strg+Umschalt+F10**, solange die Meldung da ist. Dann wird nichts gelesen.
+- Sonst geht es los, wenn die Meldung verschwindet, nach etwa 9 Sekunden.
+- Die Meldung kommt einmal für jedes Fenster.
+
+Ziehe den Rahmen nur um den Text. Sind Knöpfe mit darin, klappt es vielleicht nicht.
 
 ## Einstellungen
 
@@ -94,7 +106,7 @@ Schließt du nur das Fenster, läuft BoldingText weiter.
 - BoldingText ist eine frühe Version. Gemacht ist es für den Editor und für normale Webseiten in Microsoft Edge.
 - Bilder auf Webseiten bleiben, wie sie sind. Gescannte Seiten gehen höchstens auf einem sauberen, einfarbigen
   Hintergrund. Getestet ist das nicht.
-- Fenster, die nicht sagen, was sie zeigen, bleiben ohne fette Buchstaben.
+- Fenster, die nicht sagen, was sie zeigen, bleiben ohne fette Buchstaben, außer du wählst dort einen Bereich.
 - Programme, die als Administrator laufen, gehen nicht.
 - Manche Wörter bleiben absichtlich normal, zum Beispiel Überschriften, die meisten Links und Zahlen.
 - Es startet nicht von selbst mit Windows.
@@ -107,7 +119,9 @@ andere lenkt es ab. BoldingText ist kein Medizinprodukt.
 Alles bleibt auf deinem Computer. BoldingText nutzt kein Internet, hat kein Konto und sammelt nichts über dich.
 
 Text und Bilder vom Bildschirm sind nur im Arbeitsspeicher und werden nie gespeichert. Auch die Texterkennung läuft auf
-deinem Computer. Passwortfelder werden nicht gelesen. Sie werden aus dem Bild gelöscht, bevor Text darin erkannt wird.
+deinem Computer. Passwortfelder, die Windows kennt, werden nicht gelesen. Sie werden aus dem Bild gelöscht, bevor Text
+darin erkannt wird. Nur wenn du in einem Fenster, das nicht sagt, was es zeigt, selbst einen Bereich wählst, wird ein
+sichtbares Passwort darin mitgelesen. Auch das bleibt auf deinem Computer.
 
 Gespeichert werden nur deine Einstellungen: Länge, Stärke und die beiden Tastenkürzel. Ein gewählter Bereich wird nicht
 gespeichert.

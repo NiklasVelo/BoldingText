@@ -89,9 +89,11 @@ To lift the area, press **Ctrl+Shift+F10** again. Then the whole window counts a
 Good to know:
 
 - Choosing an area also turns BoldingText on.
+- The area counts only for the window you were in. Other windows get bold letters everywhere.
 - The area stays in its place on the screen. It does not move with the window.
 - Words that are only partly inside stay as they are.
-- The area stays when you turn the bold letters off and on. When you quit BoldingText, it is gone.
+- The area stays when you turn the bold letters off and on. When you close the window or quit
+  BoldingText, it is gone.
 
 You can also right-click the symbol near the clock and choose **Select an area…** or **Lift the selected area**.
 
@@ -107,7 +109,17 @@ recognises the words in it. This starts by itself after a few seconds.
 - Password fields are left out.
 
 Some windows do not even say what they show, such as games and remote desktops. A password could be in there without
-BoldingText knowing. So **nothing becomes bold** in them, and choosing an area does not change that.
+BoldingText knowing. So nothing becomes bold in them by itself.
+
+You can still **choose an area** there with **Ctrl+Shift+F10**. Then the text in this area becomes bold.
+
+- First you see a short message. It says that password fields cannot be recognised in this window.
+- **A password you can see in the area is read, too.** It stays on your computer and is not saved.
+- Do you not want that? Press **Ctrl+Shift+F10** while the message is there. Then nothing is read.
+- If you do nothing, it starts when the message is gone, after about 9 seconds.
+- The message comes once for each window.
+
+Draw the area only around the text you want to read. If there are buttons in it, it may not work.
 
 ## Change how it looks
 
@@ -157,7 +169,7 @@ Other programs may work, but this is not tested.
 It does not work with:
 
 - pictures on web pages, and other pictures in a window that shares its text,
-- windows that do not say what they show, such as games and remote desktops,
+- windows that do not say what they show, such as games and remote desktops, unless you choose an area there,
 - programs that run as administrator.
 
 It can recognise text in some other windows; see
@@ -189,7 +201,9 @@ others find them distracting. BoldingText is a reading preference. It is not a m
 | "There is no window in front" | Click into the text first. Then press the keys again. |
 | "No readable text found in this window" | There is too little text, or the program runs as administrator. Read the rest of the message: it says if a language pack is missing. |
 | "… Windows has no language pack with text recognition" | Open the Windows settings, then **Time & language** and **Language**. Add your language. Then try again. |
-| "This window does not say what it shows" | A password cannot be ruled out there, so nothing becomes bold. This is on purpose. |
+| "This window does not say what it shows" | A password cannot be ruled out there, so nothing becomes bold by itself. You can [choose an area](#programs-that-do-not-share-their-text). |
+| "Password fields cannot be recognised in this window" | Is there a password in your area? Then press **Ctrl+Shift+F10** to lift it. If not, just wait. |
+| "BoldingText could not find out what this window shows" | The program did not answer properly, or it runs as administrator. Nothing becomes bold there, also not in an area. Try again a little later. |
 | "There is no text of this window in the selected area" | Move the window into the area, or press **Ctrl+Shift+F10** to lift the area. |
 | "The text here stays as it is" | The font or the colours are too hard to match. Try another page. |
 | Only some words are bold | This is normal. See [What it cannot do](#what-it-cannot-do). |
@@ -205,8 +219,9 @@ Everything stays on your computer.
 - BoldingText does not use the internet. It has no account and collects nothing about you.
 - It looks at the text and the picture of the window you are reading. Both are held in memory only and are never saved.
 - If a program does not share its text, Windows recognises it in that picture, on your computer.
-- It does not read password fields. They are erased from the picture before any text is recognised.
-- If a window does not say what it shows, no text is recognised there.
+- It does not read password fields that Windows knows. They are erased from the picture before any text is recognised.
+- If a window does not say what it shows, no text is recognised there, unless you choose an area. A password you can see in
+  that area is then read, too, but only on your computer.
 - It saves one small file, with your settings: length, weight and the two shortcuts. A selected area is not saved.
 - It does not change the other program or your documents.
 

@@ -141,7 +141,7 @@ parts, and all of them run even if one fails:
   file. The app starts with a broken settings file.
 - **Messages:** a window with only a password field, a window without text and a window that does not say what it shows
   each lead to the right message.
-- **Text recognition:** see [text-recognition.md](text-recognition.md#start-test).
+- **Text recognition** and **silent window:** see [text-recognition.md](text-recognition.md#start-test).
 - **Notepad** and **Edge** with a local text file and a local web page, without network:
   - at least 60 percent of the visible words are emphasised, and the text is bolder;
   - the overlay takes no focus and lets clicks through;

@@ -47,11 +47,41 @@ A picture does not say what is a password. So the order is fixed (`PageOverlay.R
 5. Recognised words that touch a protected area or lie outside of the readable ones are dropped.
 
 If there is a password field without a place, or there are more elements than can be checked, nothing in the window is
-read. The same holds for windows that draw everything themselves and say nothing about it, such as games, remote desktops
-and some Java programs. That is a loss, but in these windows nobody can tell a password from other text. Selecting an area
-does not change this.
+read, selected area or not.
 
 What remains: a program that describes a password field wrongly, for example as a label, cannot be seen through.
+
+### Windows that say nothing
+
+Some windows draw everything themselves and say nothing about it, such as games, remote desktops and some Java programs. In
+these, nobody can tell a password from other text. So the window as a whole is never read. But everything happens on the
+computer of the user, so they may decide otherwise for a part of it: **in an area they have selected themselves, the text is
+recognised**, everything else stays as it is.
+
+- **What counts as silent** (`SurfaceMap.SaysNothing`): the elements in the area could be asked, and none of them is
+  readable by the rules above. As soon as one is, the description of the program counts and only that is read. So it depends
+  on the area and not on the whole program: the picture of a remote desktop is silent even if there is a toolbar above it,
+  but an area that includes a button of the toolbar is not.
+- **Known fields stay out.** Password fields and input fields without a clear "no" are erased in such an area as well.
+- **The hint.** Before the first picture is taken, a message says that password fields cannot be recognised here, that a
+  visible password in the area would be read, and that all of it stays on the computer. It is the same kind of message as all others and
+  takes neither focus nor clicks. It stays for 9 seconds, and reading begins only after it has gone, so there is time to
+  lift the area. It comes once per window, not after every change and not for a second area in the same window. If it was cut
+  short, it comes again. Nothing about this is saved.
+
+**A failed question is not silence.** `SilenceDecision` keeps the two apart, and none of these is ever read:
+
+| What happens | How it is noticed | Result |
+| --- | --- | --- |
+| Asking ends with an error | The error ends the walk through the elements; it is not taken for "no answer" | "BoldingText could not find out what this window shows" |
+| An answer about passwords makes no sense | It is neither yes, no nor "unknown property" | The same |
+| The time is over | `ReadBudget`, or the time limit of UI Automation | "too much text to read it in time" |
+| The program hangs | Windows then answers in its place, with a bare window. So all of its threads have to react to an empty message, before the elements are asked and after the picture | "The program does not answer" |
+| The program runs as administrator | Here too, Windows answers in its place. The rights of both programs are compared (`ProgramAccess`) | "BoldingText could not find out what this window shows" |
+| The window has shared text before, or is a browser | They do describe their content; if not, they are not ready | The same |
+
+Tests of the library hold these cases apart. What Windows really answers for a hanging program is part of the start test; a
+program with administrator rights is not.
 
 ### Emphasis without knowing the font
 
@@ -81,9 +111,19 @@ at least 5 seconds.
 ## Selected area
 
 `RegionSelector` lies over all monitors while the area is drawn. It does not need a picture of the screen. The area is kept
-in physical pixels, belongs to the screen and not to a window, and is forgotten when the app ends. Only words that lie
+in physical pixels. Only words that lie
 completely inside are emphasised, and text recognition gets to see nothing outside of it. The message in the settings counts
 the words in the area only.
+
+The area counts for one window (`WindowRegion`): the one in front when drawing began, or the emphasised one if a dialog of it
+is in front.
+
+- **Another window** comes to the front: it is emphasised as a whole. Back in the first one, the area counts again.
+- **The window moves:** the area stays in its place on the screen, so other words are in it now. If the window is no longer
+  there, a message says that there is no text in the area.
+- **The window is minimised:** nothing changes; the area is still there afterwards.
+- **The window closes:** the area is gone. A new window never takes it over, even if Windows gives it the same number.
+- There is one area at a time. Drawing one in another window replaces the first. It is forgotten when the app ends.
 
 A second shortcut draws the area, cancels while drawing, or lifts it (`RegionDecision`). Drawing an area also switches the
 emphasis on. The shortcut can be changed in the settings; both can never be the same.
@@ -114,4 +154,11 @@ asks Windows for the installed languages, independently of the app.
 - Without a language, it checks the message of the app and reports `NOT RUN` with the reason.
 - If Windows has a language and the app does not find it, the part has failed.
 
-Not tested on Windows: several monitors, scanned documents, high scaling, and other languages than those of the runner.
+The part **silent window** opens a window that draws its text itself and says nothing about it, with a real password field in
+between. In an area around both, the hint has to come before anything is read. Then at least 60 percent of the words are
+emphasised, and neither the password field nor the text outside of the area changes by a single pixel. After moving the
+window, and after a visit to another window, the area is read without a second hint; the other window is emphasised as a
+whole. A new window has no area. While it hangs, the app must neither give the hint nor read anything. Without a language,
+this part is `NOT RUN` as well.
+
+Not tested on Windows: real games and remote desktops, programs that run as administrator, several monitors, scanned documents, high scaling, and other languages than those of the runner.
