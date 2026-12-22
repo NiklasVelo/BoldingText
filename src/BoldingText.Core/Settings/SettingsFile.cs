@@ -39,6 +39,7 @@ public sealed class SettingsFile(string path)
                 Percent = Read<int>(values, "percent") ?? defaults.Percent,
                 Weight = Read<int>(values, "weight") ?? defaults.Weight,
                 Shortcut = Shortcut.Parse(ReadText(values, "shortcut")) ?? defaults.Shortcut,
+                RegionShortcut = Shortcut.Parse(ReadText(values, "regionShortcut")) ?? defaults.RegionShortcut,
             };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
@@ -67,6 +68,7 @@ public sealed class SettingsFile(string path)
                 ["percent"] = settings.Percent,
                 ["weight"] = settings.Weight,
                 ["shortcut"] = settings.Shortcut.ToString(),
+                ["regionShortcut"] = settings.RegionShortcut.ToString(),
             };
             File.WriteAllText(temporary, values.ToJsonString(Readable));
             File.Move(temporary, Path, overwrite: true);
