@@ -12,6 +12,25 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
     /// <summary>Place of the first row on the screen.</summary>
     public int Top { get; init; }
 
+    /// <summary>When and under which circumstances it was taken, for finding problems.</summary>
+    public string Circumstances { get; init; } = "unknown";
+
+    /// <summary>
+    /// Names the expected colours that are missing. A window can be open long before its content is drawn, and an empty
+    /// one is as steady as a finished one.
+    /// </summary>
+    /// <returns>Null if everything is there.</returns>
+    public string? FindMissing(IReadOnlyList<ExpectedColor> expected)
+    {
+        var missing = expected
+            .Select(color => (Color: color, Share: ShareOf(color.Value)))
+            .Where(entry => entry.Share < entry.Color.MinimumShare)
+            .Select(entry => FormattableString.Invariant(
+                $"{entry.Color.What} (#{entry.Color.Value:X6} fills {entry.Share:P2}, needs {entry.Color.MinimumShare:P2})"))
+            .ToList();
+        return missing.Count == 0 ? null : string.Join(", ", missing);
+    }
+
     /// <summary>
     /// Cuts out an area given by its place on the screen when the picture was taken. The outermost pixels of a window
     /// belong to its frame and are not in the picture, so the area may reach out of it a little.
@@ -42,7 +61,12 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
             Array.Copy(Pixels, (((top + row) * Width) + left) * 4, pixels, row * width * 4, width * 4);
         }
 
-        return new Picture(width, height, pixels) { Left = Left + left, Top = Top + top };
+        return new Picture(width, height, pixels)
+        {
+            Left = Left + left,
+            Top = Top + top,
+            Circumstances = Circumstances,
+        };
     }
 
     /// <summary>Share of pixels that clearly differ, from 0 to 1.</summary>
@@ -72,6 +96,21 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         }
 
         return sum / (3.0 * 255 * Width * Height);
+    }
+
+    /// <summary>Share of pixels with almost exactly this colour (0xRRGGBB), from 0 to 1.</summary>
+    private double ShareOf(int color)
+    {
+        const int rounding = 6;
+        var count = 0;
+        for (var i = 0; i < Pixels.Length; i += 4)
+        {
+            count += Math.Abs(Pixels[i] - (color & 0xFF)) <= rounding
+                && Math.Abs(Pixels[i + 1] - ((color >> 8) & 0xFF)) <= rounding
+                && Math.Abs(Pixels[i + 2] - ((color >> 16) & 0xFF)) <= rounding ? 1 : 0;
+        }
+
+        return (double)count / (Width * Height);
     }
 
     /// <summary>The colour of most pixels, as 0xRRGGBB.</summary>
@@ -130,3 +169,9 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         || Math.Abs(Pixels[i + 1] - other.Pixels[i + 1]) > Tolerance
         || Math.Abs(Pixels[i + 2] - other.Pixels[i + 2]) > Tolerance;
 }
+
+/// <summary>A colour that has to be in a picture before it can be used.</summary>
+/// <param name="What">What has this colour.</param>
+/// <param name="Value">The colour as 0xRRGGBB.</param>
+/// <param name="MinimumShare">Share of all pixels, from 0 to 1; well below what the finished content has.</param>
+internal sealed record ExpectedColor(string What, int Value, double MinimumShare);

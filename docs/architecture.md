@@ -121,7 +121,9 @@ parts, and all of them run even if one fails:
 
 Lines cut off at the edge of the page are not counted: nobody can read them there, and they stay as they are on purpose.
 Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
-Pictures show only what the window draws itself: its rectangle also includes invisible borders, through which the windows
+The first picture, without the overlay, counts only once the colours of the content are in it: a window whose content is
+not drawn yet is just as steady. Later the overlay is switched off once more, and the window has to look as in that
+picture. Pictures show only what the window draws itself: its rectangle also includes invisible borders, through which the windows
 behind it can be seen.
 
 Every step has a time limit, and so has the whole run. Nothing is skipped silently: if a program is missing, its part

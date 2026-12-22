@@ -9,6 +9,20 @@ internal static class TestPage
     /// <summary>What stands in every password field of the test. Must not turn up anywhere else.</summary>
     public const string Secret = "not to be read";
 
+    /// <summary>The text file in Notepad: black text.</summary>
+    public static IReadOnlyList<ExpectedColor> TextFileColors { get; } = [new("text", 0x000000, 0.005)];
+
+    /// <summary>
+    /// Parts of the web page from top to bottom, with the colours of the style sheet below. The last ones are drawn
+    /// close to the password field.
+    /// </summary>
+    public static IReadOnlyList<ExpectedColor> WebPageColors { get; } =
+    [
+        new("text", 0x1A1A1A, 0.002),
+        new("dark paragraph", 0x202830, 0.02),
+        new("end of the gradient", 0x7FB0FF, 0.001),
+    ];
+
     private static readonly string[] Sentences =
     [
         "At five o'clock the harbour belongs to the gulls and the first boats come back.",

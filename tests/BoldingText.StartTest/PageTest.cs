@@ -29,12 +29,20 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
     /// <summary>Runs all steps and leaves the overlay switched off.</summary>
     /// <param name="find">Gets the place of the text to compare. Asked only after the app has found the text.</param>
+    /// <param name="content">Colours by which the finished content can be told from an empty window.</param>
     /// <param name="checkDetails">More checks with the pictures without and with overlay.</param>
-    public void Run(Func<NativeRect> find, Action<Picture, Picture>? checkDetails = null)
+    public void Run(
+        Func<NativeRect> find, IReadOnlyList<ExpectedColor> content, Action<Picture, Picture>? checkDetails = null)
     {
         SetBounds(_window, 30, 30, 900, 640);
         BringToFront();
-        var without = TakePicture("1-without");
+
+        // Everything later is compared with this picture. It must show the content, not a window that is still empty.
+        var without = TakePicture(
+            "1-without",
+            picture => picture.FindMissing(content) is null,
+            picture => $"the content is not drawn; missing: {picture.FindMissing(content) ?? "nothing"}",
+            FirstLimit);
 
         // Without an overlay, there is nothing else to test.
         var clock = Stopwatch.StartNew();
@@ -63,6 +71,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         // Even if it is not as expected, later steps can still show whether it stays the same.
         with ??= TakePicture("2-with-as-it-is");
         CompareInk(Part(with, text), Part(without, text));
+        Step("original returns", () => CheckOriginal(without));
         Step("clicks", () => CheckClicksGoThrough(text));
         Step("details", () => checkDetails?.Invoke(without, with));
 
@@ -212,8 +221,9 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         $"with and without overlay differ in {with.DifferenceTo(without):P2} of the pixels (clear is {ClearChange:P2}), ink {with.Ink():P2} and {without.Ink():P2}");
 
     private string DescribeSame(Picture picture, Picture expected) => FormattableString.Invariant(
-        $"expected the same picture as before moving, but {picture.DifferenceTo(expected):P2} of the pixels differ (limit {ClearChange:P2}): ")
-        + picture.DescribeDifference(expected, _text.Left, _text.Top, _text.Right, _text.Bottom);
+        $"expected the same picture as before, but {picture.DifferenceTo(expected):P2} of the pixels differ (limit {ClearChange:P2}): ")
+        + picture.DescribeDifference(expected, _text.Left, _text.Top, _text.Right, _text.Bottom)
+        + $"\nEarlier picture: {expected.Circumstances}\nThis picture: {DescribeCircumstances()}";
 
     /// <summary>The windows that matter for the place of the overlay.</summary>
     private string DescribeOrder()
@@ -290,7 +300,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// stored even if that never happens.
     /// </summary>
     private Picture TakePicture(
-        string step, Func<Picture, bool>? condition = null, Func<Picture, string>? describe = null)
+        string step,
+        Func<Picture, bool>? condition = null,
+        Func<Picture, string>? describe = null,
+        TimeSpan? limit = null)
     {
         var difference = 1.0;
         // Out of the way, or things light up below it.
@@ -298,7 +311,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         Picture? last = null;
         try
         {
-            app.WaitUntil($"picture \"{name}-{step}\" is steady and as expected", StepLimit, () =>
+            app.WaitUntil($"picture \"{name}-{step}\" is steady and as expected", limit ?? StepLimit, () =>
             {
                 var picture = Capture(GetVisibleBounds(_window));
                 difference = last?.Width == picture.Width && last.Height == picture.Height ? picture.DifferenceTo(last) : 1;
@@ -318,8 +331,12 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             }
         }
 
-        return last!;
+        return last! with { Circumstances = DescribeCircumstances() };
     }
+
+    /// <summary>What a picture taken now depends on, in one line.</summary>
+    private string DescribeCircumstances() => FormattableString.Invariant(
+        $"at {log.Elapsed.TotalSeconds:0.00} s, {AppDriver.DescribeFront()}, target at {GetBounds(_window)}, {target.DescribeScrolling()}");
 
     private static void SetPointer()
     {
@@ -352,6 +369,20 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         }
 
         log.Write($"OK: {name}: clicks go through the overlay, and the window kept the focus.");
+    }
+
+    /// <summary>
+    /// Switched off, the window has to look as before. This also proves that the first picture is valid for comparison:
+    /// the content has neither changed nor moved since.
+    /// </summary>
+    private void CheckOriginal(Picture without)
+    {
+        SwitchOff();
+        TakePicture(
+            "2-without-again",
+            picture => picture.DifferenceTo(without) < ClearChange,
+            picture => DescribeSame(picture, without));
+        SwitchOn(StepLimit);
     }
 
     private void CheckMove(Picture with)

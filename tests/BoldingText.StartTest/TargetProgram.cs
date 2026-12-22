@@ -150,6 +150,29 @@ internal sealed class TargetProgram : IDisposable
         }
     }
 
+    /// <summary>
+    /// How far the text is scrolled. Not asked before <see cref="LogTextFacts"/>: the app has to be the first program
+    /// that wakes up the accessibility of a browser, as it is for people.
+    /// </summary>
+    public string DescribeScrolling()
+    {
+        if (_text is null)
+        {
+            return "scrolling not asked yet";
+        }
+
+        try
+        {
+            return _text.TryGetCurrentPattern(ScrollPattern.Pattern, out var pattern)
+                ? FormattableString.Invariant($"scrolled to {((ScrollPattern)pattern).Current.VerticalScrollPercent:0.00} %")
+                : "scrolling unknown";
+        }
+        catch (Exception e) when (e is ElementNotAvailableException or InvalidOperationException)
+        {
+            return $"scrolling unknown ({e.GetType().Name})";
+        }
+    }
+
     private static string Describe(AutomationElement element)
     {
         var password = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);

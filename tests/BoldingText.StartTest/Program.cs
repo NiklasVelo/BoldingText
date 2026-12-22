@@ -246,19 +246,22 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
         TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"));
 }
 
-void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(() =>
-{
-    var text = PageTest.ToRect(
-        AutomationElement.FromHandle(notepad.Window).FindFirst(
-            TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
-        "text area");
+void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(
+    () =>
+    {
+        var text = PageTest.ToRect(
+            AutomationElement.FromHandle(notepad.Window).FindFirst(
+                TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
+            "text area");
 
-    // Without the scroll bars.
-    return text with { Right = text.Right - 24, Bottom = text.Bottom - 24 };
-});
+        // Without the scroll bars.
+        return text with { Right = text.Right - 24, Bottom = text.Bottom - 24 };
+    },
+    TestPage.TextFileColors);
 
 void TestEdge(PageTest test, TargetProgram edge) => test.Run(
     () => PageTest.ToRect(edge.Find("plain"), "first paragraph"),
+    TestPage.WebPageColors,
     (without, with) =>
     {
         (Picture Without, Picture With) Both(string id)
@@ -302,7 +305,10 @@ void TestEdge(PageTest test, TargetProgram edge) => test.Run(
 
         void Check(string what, bool passed, string actual)
         {
-            log.Write(passed ? $"OK: {what}." : $"FAILED: Expected: {what}. Actual: {actual}.");
+            log.Write(passed
+                ? $"OK: {what}."
+                : $"FAILED: Expected: {what}. Actual: {actual}."
+                    + $"\nPicture without: {without.Circumstances}\nPicture with: {with.Circumstances}");
             if (!passed && !failed.Contains("edge"))
             {
                 // The remaining checks say more about the cause than stopping here would.

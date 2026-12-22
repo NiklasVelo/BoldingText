@@ -22,6 +22,9 @@ internal sealed class Log(string path)
         }.Where(entry => entry.Item1.Length > 0),
     ];
 
+    /// <summary>The time as it stands in front of each line.</summary>
+    public TimeSpan Elapsed => _clock.Elapsed;
+
     public void Write(string message)
     {
         foreach (var (text, replacement) in _private)

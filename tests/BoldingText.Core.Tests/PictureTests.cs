@@ -71,6 +71,33 @@ public class PictureTests
     }
 
     [Fact]
+    public void An_empty_window_is_not_taken_for_the_content()
+    {
+        ExpectedColor[] expected = [new("text", 0x1A1A1A, 0.01), new("dark paragraph", 0x202830, 0.05)];
+        var picture = Filled(20, 10, 255);
+        Assert.Equal(
+            "text (#1A1A1A fills 0.00 %, needs 1.00 %), dark paragraph (#202830 fills 0.00 %, needs 5.00 %)",
+            picture.FindMissing(expected)!.Replace("\u00a0", " ", StringComparison.Ordinal).Replace("00%", "00 %", StringComparison.Ordinal));
+
+        Paint(picture, 0, 4, 0x1A1A1A);
+        Assert.StartsWith("dark paragraph (", picture.FindMissing(expected), StringComparison.Ordinal);
+
+        // Slightly different through rounding, and just enough.
+        Paint(picture, 20, 10, 0x21272F);
+        Assert.Null(picture.FindMissing(expected));
+
+        static void Paint(Picture picture, int first, int count, int color)
+        {
+            for (var i = first; i < first + count; i++)
+            {
+                picture.Pixels[i * 4] = (byte)color;
+                picture.Pixels[(i * 4) + 1] = (byte)(color >> 8);
+                picture.Pixels[(i * 4) + 2] = (byte)(color >> 16);
+            }
+        }
+    }
+
+    [Fact]
     public void Tells_where_pictures_differ()
     {
         var before = Filled(40, 30, 255);
