@@ -26,6 +26,7 @@ public partial class App : Application
     private AppSettings _settings = AppSettings.Default;
     private EffectController? _effect;
     private GlobalHotkey? _hotkey;
+    private GlobalHotkey? _regionHotkey;
     private TrayIcon? _tray;
     private SettingsWindow? _settingsWindow;
     private TestWindow? _sampleWindow;
@@ -67,8 +68,9 @@ public partial class App : Application
         _settings = _file.Load();
         _effect = new EffectController(_settings);
         _hotkey = new GlobalHotkey(_settings.Shortcut, _effect.Toggle);
-        _tray = new TrayIcon(() => _effect.SetEnabled(!_effect.IsEnabled), ShowSettings, Quit);
-        _effect.Changed += (_, _) => _tray?.Update(_effect.IsEnabled);
+        _regionHotkey = new GlobalHotkey(_settings.RegionShortcut, _effect.ToggleRegion);
+        _tray = new TrayIcon(() => _effect.SetEnabled(!_effect.IsEnabled), _effect.ToggleRegion, ShowSettings, Quit);
+        _effect.Changed += (_, _) => _tray?.Update(_effect.IsEnabled, _effect.HasRegion);
         ShowSettings();
     }
 
@@ -77,6 +79,7 @@ public partial class App : Application
         _showWait?.Unregister(null);
         _sampleWindow?.Close();
         _hotkey?.Dispose();
+        _regionHotkey?.Dispose();
         _effect?.Dispose();
         _tray?.Dispose();
         _show?.Dispose();
@@ -105,11 +108,15 @@ public partial class App : Application
 
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_settings, _effect, _hotkey is { IsRegistered: true });
+            _settingsWindow = new SettingsWindow(
+                _settings, _effect, _hotkey is { IsRegistered: true }, _regionHotkey is { IsRegistered: true });
             _settingsWindow.SettingsChanged += OnSettingsChanged;
             _settingsWindow.SampleRequested += (_, _) => ShowSample();
             _settingsWindow.QuitRequested += (_, _) => Quit();
-            _settingsWindow.TryChangeShortcut = TryChangeShortcut;
+            _settingsWindow.TryChangeShortcut = shortcut =>
+                _effect is not null && TryChange(ref _hotkey, shortcut, _effect.Toggle);
+            _settingsWindow.TryChangeRegionShortcut = shortcut =>
+                _effect is not null && TryChange(ref _regionHotkey, shortcut, _effect.ToggleRegion);
             _settingsWindow.Closed += (_, _) =>
             {
                 _settingsWindow = null;
@@ -165,28 +172,23 @@ public partial class App : Application
     }
 
     /// <summary>Takes the new shortcut only if no other program has it. Otherwise the old one stays.</summary>
-    private bool TryChangeShortcut(Shortcut shortcut)
+    private static bool TryChange(ref GlobalHotkey? current, Shortcut shortcut, Action pressed)
     {
-        if (_effect is null)
-        {
-            return false;
-        }
-
         // Registering the shortcut in use a second time would fail because of ourselves.
-        if (_hotkey is { IsRegistered: true } && _hotkey.Shortcut == shortcut)
+        if (current is { IsRegistered: true } && current.Shortcut == shortcut)
         {
             return true;
         }
 
-        var next = new GlobalHotkey(shortcut, _effect.Toggle);
+        var next = new GlobalHotkey(shortcut, pressed);
         if (!next.IsRegistered)
         {
             next.Dispose();
             return false;
         }
 
-        _hotkey?.Dispose();
-        _hotkey = next;
+        current?.Dispose();
+        current = next;
         return true;
     }
 }

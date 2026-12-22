@@ -1,5 +1,7 @@
 using System.Windows.Threading;
 using BoldingText.App.Interop;
+using BoldingText.Core.Geometry;
+using BoldingText.Core.Regions;
 using BoldingText.Core.Settings;
 using BoldingText.Core.Targets;
 
@@ -18,6 +20,11 @@ internal sealed class EffectController : IDisposable
     private readonly DispatcherTimer _settled;
     private AppSettings _settings;
     private PageOverlay? _overlay;
+
+    private RegionSelector? _selector;
+
+    /// <summary>The only part of the screen with emphasis, or null. Not kept when the app ends.</summary>
+    private PixelRect? _region;
 
     /// <summary>The window of another program that was in front last, for switching on from the menu.</summary>
     private nint _lastUsable;
@@ -45,9 +52,39 @@ internal sealed class EffectController : IDisposable
     /// <summary>Numbers about the last capture, for finding problems. Holds no text from the screen.</summary>
     public string Details { get; private set; } = string.Empty;
 
+    public bool HasRegion => _region is not null;
+
+    /// <summary>What the shortcut for an area does: draw one, stop drawing, or lift it.</summary>
+    public void ToggleRegion()
+    {
+        NoticeWindow.CloseCurrent();
+        switch (RegionDecision.Decide(_selector is not null, HasRegion))
+        {
+            case RegionAction.Cancel:
+                _selector?.Cancel();
+                break;
+
+            case RegionAction.Lift:
+                SetRegion(null);
+                if (!IsEnabled)
+                {
+                    // Otherwise nothing would show that the shortcut has done something.
+                    NoticeWindow.Show("The selected area is lifted.", null);
+                }
+
+                break;
+
+            default:
+                SelectRegion();
+                break;
+        }
+    }
+
     /// <summary>What the keyboard shortcut does.</summary>
     public void Toggle()
     {
+        _selector?.Cancel();
+
         // An earlier message is about something else now, and it would cover the text.
         NoticeWindow.CloseCurrent();
 
@@ -118,10 +155,70 @@ internal sealed class EffectController : IDisposable
 
     public void Dispose()
     {
+        _selector?.Cancel();
         _settled.Stop();
         _watcher.Dispose();
         Stop();
         NoticeWindow.CloseCurrent();
+    }
+
+    private void SelectRegion()
+    {
+        var front = NativeMethods.DescribeFront();
+        var window = front.IsUsable ? front.Handle : _lastUsable;
+        _selector = new RegionSelector();
+        _selector.Finished += region =>
+        {
+            _selector = null;
+
+            // The window the user came from; it would not always come to the front by itself. If they have gone to
+            // another one, they stay there.
+            if (NativeMethods.DescribeFront() is { Handle: 0 } or { IsOwn: true })
+            {
+                NativeMethods.SetForegroundWindow(front.Handle);
+            }
+
+            if (region is not null)
+            {
+                SetRegion(region);
+                StartInRegion(window);
+            }
+        };
+        _selector.Show();
+        _selector.Activate();
+    }
+
+    private void SetRegion(PixelRect? region)
+    {
+        _region = region;
+        _overlay?.SetRegion(region);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Whoever chooses an area wants to see the emphasis there.</summary>
+    private async void StartInRegion(nint window)
+    {
+        if (IsEnabled && _overlay is not null)
+        {
+            return;
+        }
+
+        // The dimmed screen must be gone before a picture is taken.
+        await Task.Delay(100);
+        if (_region is null || _overlay is not null)
+        {
+            return;
+        }
+
+        IsEnabled = true;
+        if (window != 0 && NativeMethods.IsWindow(window) && NativeMethods.IsShown(window))
+        {
+            Start(window, isExplicit: true);
+        }
+        else
+        {
+            Report(PageOverlayStatus.Waiting);
+        }
     }
 
     private void OnFrontChanged()
@@ -150,7 +247,7 @@ internal sealed class EffectController : IDisposable
     private void Start(nint window, bool isExplicit)
     {
         Stop();
-        _overlay = new PageOverlay(window, _settings, isExplicit);
+        _overlay = new PageOverlay(window, _settings, _region, isExplicit);
         _overlay.StatusChanged += OnStatusChanged;
         _overlay.Ended += OnEnded;
         Report(PageOverlayStatus.Searching);
@@ -199,7 +296,8 @@ internal sealed class EffectController : IDisposable
         Details = _overlay?.Diagnosis ?? string.Empty;
         if (_overlay?.Report is { } report && status is PageOverlayStatus.Active or PageOverlayStatus.NothingMatched)
         {
-            Status += $" {report.Shown} of {report.Total} words.";
+            Status += $" {report.Shown} of {report.Total} words."
+                + (HasRegion ? $" Only in the selected area; {_settings.RegionShortcut} lifts it." : string.Empty);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BoldingText.Core.Formatting;
 using BoldingText.Core.Imaging;
 using BoldingText.Core.Layout;
@@ -37,6 +38,9 @@ internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
     public Drawing Draw(PageScene scene, double overlayScale)
     {
         var drawing = new DrawingGroup();
+
+        // Patches lie exactly on whole pixels; blending would only blur them.
+        RenderOptions.SetBitmapScalingMode(drawing, BitmapScalingMode.NearestNeighbor);
         using (var context = drawing.Open())
         {
             // From screen pixels to the units of the overlay.
@@ -52,6 +56,14 @@ internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
                 context.PushTransform(new ScaleTransform(chunk.HorizontalScale, 1, chunk.Left, 0));
                 context.DrawText(text, new Point(chunk.Left, chunk.Baseline - text.Baseline));
                 context.Pop();
+            }
+
+            foreach (var (area, pixels) in scene.Patches)
+            {
+                var image = BitmapSource.Create(
+                    (int)area.Width, (int)area.Height, 96, 96, PixelFormats.Bgr32, null, pixels, (int)area.Width * 4);
+                image.Freeze();
+                context.DrawImage(image, new Rect(area.Left, area.Top, area.Width, area.Height));
             }
 
             context.Pop();
