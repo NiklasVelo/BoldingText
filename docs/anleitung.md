@@ -9,7 +9,7 @@ Das Programm selbst gibt es bisher nur auf Englisch.
 
 ## Starten
 
-Du brauchst einen Computer mit Windows 10 oder Windows 11 (64 Bit).
+Du brauchst einen Computer mit Windows 11 oder mit Windows 10 ab Version 2004 (64 Bit).
 
 1. **Herunterladen.** Öffne die [Download-Seite](https://github.com/NiklasVelo/BoldingText/releases).
    Klicke auf die Datei, die mit `BoldingText` anfängt und mit `.zip` aufhört.
@@ -17,7 +17,7 @@ Du brauchst einen Computer mit Windows 10 oder Windows 11 (64 Bit).
 2. **Entpacken.** Klicke mit der rechten Maustaste auf die ZIP-Datei. Wähle **Alle extrahieren**.
    Lass alle Dateien zusammen in dem neuen Ordner.
 3. **Starten.** Öffne den neuen Ordner. Suche die Datei **BoldingText** vom Typ **Anwendung**. Klicke doppelt darauf.
-4. **Ausprobieren.** Klicke in ein Fenster mit Text, zum Beispiel im Editor oder in Microsoft Edge.
+4. **Ausprobieren.** Öffne ein Fenster mit Text, zum Beispiel im Editor oder in Microsoft Edge.
    Halte **Strg** und **Umschalt** gedrückt und drücke **F9**.
 
 ### Wenn Windows warnt
@@ -37,7 +37,6 @@ zuständige Person es erlaubt.
 | Du möchtest | So geht es |
 | --- | --- |
 | Ein- oder ausschalten | **Strg+Umschalt+F9** drücken |
-| Einen Bereich wählen oder wieder aufheben | **Strg+Umschalt+F10** drücken |
 | Einstellungen öffnen | Doppelt auf das Symbol neben der Uhr klicken |
 | Beenden | Rechtsklick auf das Symbol neben der Uhr, dann **Quit** |
 
@@ -46,46 +45,25 @@ Das Symbol ist ein kleines Quadrat mit "Bt". **Blau** heißt an, **grau** heißt
 Du siehst es nicht? Klicke auf den kleinen Pfeil neben der Uhr. Oder starte BoldingText noch einmal, dann öffnen sich
 die Einstellungen.
 
-Wechselst du das Fenster, wandern die fetten Buchstaben mit.
+Ein Druck gilt für den ganzen Computer, egal in welchem Fenster du gerade bist. Neue Fenster kommen von selbst dazu. Das
+vordere Fenster ist zuerst dran, die anderen einen Moment später.
 
-## Nur ein Teil des Bildschirms
+Du kannst ganz normal tippen, klicken und scrollen. Die fetten Buchstaben wandern mit. Neue Zeilen kommen kurz danach dazu.
+Ändert sich ein Wort, sieht nur dieses Wort kurz normal aus.
 
-1. Halte **Strg** und **Umschalt** gedrückt und drücke **F10**. Der Bildschirm wird dunkler.
-2. Ziehe mit gedrückter linker Maustaste einen Rahmen um den Text.
-
-**Esc** bricht ab. Mit **Strg+Umschalt+F10** hebst du den Bereich wieder auf.
-
-Der Bereich gilt nur für das Fenster, in dem du gerade warst. In anderen Fenstern wird alles fett.
-
-Er bleibt an seiner Stelle auf dem Bildschirm, auch wenn du das Fenster verschiebst. Er gilt, bis du ihn aufhebst, das
-Fenster schließt oder BoldingText beendest.
-
-Es geht auch mit einem Rechtsklick auf das Symbol neben der Uhr: **Select an area…** wählt einen Bereich, **Lift the
-selected area** hebt ihn auf.
+Hat ein Fenster keinen Text, passiert dort nichts.
 
 ## Programme, die ihren Text nicht weitergeben
 
 Manche Programme zeigen Text, geben ihn aber nicht an Windows weiter. BoldingText erkennt die Wörter dann in einem Bild
-des Fensters. Das beginnt nach ein paar Sekunden von selbst.
+des Fensters. Das beginnt von selbst, auch in Spielen.
 
 - Das passiert auf deinem Computer. Das Bild wird nicht gespeichert und nicht verschickt.
-- Nötig ist ein **Sprachpaket von Windows** mit Texterkennung. Fehlt es, sagt dir das eine Meldung. Du findest es in den
-  Windows-Einstellungen unter **Zeit und Sprache**.
+- Nötig ist ein **Sprachpaket von Windows** mit Texterkennung. Fehlt es, steht das in den Einstellungen von BoldingText. Du
+  findest es in den Windows-Einstellungen unter **Zeit und Sprache**.
+- In einem Spiel kann es 2 Sekunden oder länger dauern, bis neuer Text fett wird.
 - Es können Wörter fehlen, oder ein Buchstabe zu viel oder zu wenig wird fett.
-- Passwortfelder sind ausgenommen.
-
-Manche Fenster sagen gar nicht, was sie zeigen, zum Beispiel Spiele und Remotedesktops. Dort könnte ein Passwort stehen,
-ohne dass BoldingText es merkt. Deshalb wird dort von selbst nichts fett.
-
-Du kannst dort aber mit **Strg+Umschalt+F10** selbst **einen Bereich wählen**. Dann wird der Text darin fett.
-
-- Vorher kommt eine kurze Meldung auf Englisch. Sie sagt: Passwortfelder lassen sich hier nicht erkennen.
-- **Ein sichtbares Passwort im Bereich wird mitgelesen.** Es bleibt auf deinem Computer und wird nicht gespeichert.
-- Möchtest du das nicht, drücke **Strg+Umschalt+F10**, solange die Meldung da ist. Dann wird nichts gelesen.
-- Sonst geht es los, wenn die Meldung verschwindet, nach etwa 9 Sekunden.
-- Die Meldung kommt einmal für jedes Fenster.
-
-Ziehe den Rahmen nur um den Text. Sind Knöpfe mit darin, klappt es vielleicht nicht.
+- Spiele im exklusiven Vollbild gehen nicht. Wähle im Spiel "randlos" oder "Fenster".
 
 ## Einstellungen
 
@@ -95,7 +73,8 @@ Jede Änderung wirkt sofort.
 - **Length**: wie viel von jedem Wort fett ist.
 - **Weight**: wie fett es ist. **SemiBold** ist am leichtesten, **Black** am stärksten.
 - **Shortcut**: die Tasten zum Ein- und Ausschalten. (**Ctrl** ist Strg, **Shift** ist Umschalt.)
-- **Area**: die Tasten, um einen Bereich zu wählen oder aufzuheben.
+- **Also show the emphasis in screenshots and shared screens**: ob auch Bildschirmfotos und geteilte Bildschirme die fetten
+  Buchstaben zeigen. Normalerweise zeigen sie das Original.
 - **Sample text…**: ein Fenster mit Text zum Ausprobieren.
 - **Quit**: beenden.
 
@@ -104,10 +83,10 @@ Schließt du nur das Fenster, läuft BoldingText weiter.
 ## Was es nicht kann
 
 - BoldingText ist eine frühe Version. Gemacht ist es für den Editor und für normale Webseiten in Microsoft Edge.
-- Bilder auf Webseiten bleiben, wie sie sind. Gescannte Seiten gehen höchstens auf einem sauberen, einfarbigen
-  Hintergrund. Getestet ist das nicht.
-- Fenster, die nicht sagen, was sie zeigen, bleiben ohne fette Buchstaben, außer du wählst dort einen Bereich.
-- Programme, die als Administrator laufen, gehen nicht.
+- Bilder auf Webseiten bleiben, wie sie sind. Gescannte Seiten gehen höchstens auf einem sauberen Hintergrund. Getestet
+  ist das nicht.
+- Programme, die als Administrator laufen, sind nicht getestet.
+- Beim weichen Scrollen laufen die fetten Buchstaben ein kleines Stück hinterher.
 - Manche Wörter bleiben absichtlich normal, zum Beispiel Überschriften, die meisten Links und Zahlen.
 - Es startet nicht von selbst mit Windows.
 
@@ -118,13 +97,12 @@ andere lenkt es ab. BoldingText ist kein Medizinprodukt.
 
 Alles bleibt auf deinem Computer. BoldingText nutzt kein Internet, hat kein Konto und sammelt nichts über dich.
 
-Text und Bilder vom Bildschirm sind nur im Arbeitsspeicher und werden nie gespeichert. Auch die Texterkennung läuft auf
-deinem Computer. Passwortfelder, die Windows kennt, werden nicht gelesen. Sie werden aus dem Bild gelöscht, bevor Text
-darin erkannt wird. Nur wenn du in einem Fenster, das nicht sagt, was es zeigt, selbst einen Bereich wählst, wird ein
-sichtbares Passwort darin mitgelesen. Auch das bleibt auf deinem Computer.
+Solange es an ist, liest BoldingText den Text **aller Fenster, die du siehst**. **Auch ein sichtbares Passwort wird
+mitgelesen.** Alles bleibt im Arbeitsspeicher deines Computers und wird nie gespeichert oder verschickt. Auch die Texterkennung
+läuft auf deinem Computer.
 
-Gespeichert werden nur deine Einstellungen: Länge, Stärke und die beiden Tastenkürzel. Ein gewählter Bereich wird nicht
-gespeichert.
+Gespeichert werden nur deine Einstellungen: Länge, Stärke, das Tastenkürzel und ob Bildschirmfotos die fetten Buchstaben
+zeigen.
 
 ## Entfernen
 

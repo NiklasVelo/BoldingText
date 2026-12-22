@@ -9,7 +9,6 @@ You can take the steps one at a time. You do not need to read the whole page fir
 
 - [Get started](#get-started)
 - [Every day](#every-day)
-- [Only a part of the screen](#only-a-part-of-the-screen)
 - [Programs that do not share their text](#programs-that-do-not-share-their-text)
 - [Change how it looks](#change-how-it-looks)
 - [The symbol near the clock](#the-symbol-near-the-clock)
@@ -20,7 +19,7 @@ You can take the steps one at a time. You do not need to read the whole page fir
 
 ## Get started
 
-You need a computer with Windows 10 or Windows 11 (64-bit).
+You need a computer with Windows 11, or with Windows 10 version 2004 or newer (64-bit).
 
 **Step 1. Download.**
 Open the [download page](https://github.com/NiklasVelo/BoldingText/releases).
@@ -52,9 +51,9 @@ used there unless the person who looks after the computer allows it.
 **Step 5. Try it.**
 A small window with the settings opens. The bold letters are still off.
 
-1. Click into a window with text, such as Notepad or a web page in Microsoft Edge.
+1. Open a window with text, such as Notepad or a web page in Microsoft Edge.
 2. Hold **Ctrl** and **Shift**, and press **F9**.
-3. Wait a moment. The beginnings of the words become bold.
+3. Wait a moment. The beginnings of the words become bold, in all windows you can see.
 
 On some laptops you also have to hold the **Fn** key to press F9.
 
@@ -63,63 +62,30 @@ On some laptops you also have to hold the **Fn** key to press F9.
 | You want to | Do this |
 | --- | --- |
 | Turn it on or off | Press **Ctrl+Shift+F9** |
-| Choose a part of the screen, or lift it | Press **Ctrl+Shift+F10** |
 | Open the settings | Double-click the symbol near the clock |
 | Quit | Right-click the symbol near the clock, then **Quit** |
 
-While it is on, BoldingText follows you. Go to another window, and the bold letters move there.
-Only one window has them at a time.
+One press is enough for the whole computer. It does not matter which window you are in. New windows follow by themselves.
+The window in front comes first, the others a moment later.
 
-You can type, click and scroll as usual. While the text moves, the bold letters disappear. They come back
-shortly after it stops.
+You can type, click and scroll as usual. The bold letters move along. New lines get theirs a moment later. When a word
+changes, only this word looks normal for a moment.
+
+If a window has no text, nothing happens there.
 
 BoldingText is off whenever you start it. It does not start together with Windows.
-
-## Only a part of the screen
-
-You can have the bold letters in one area only, for example in one column.
-
-1. Hold **Ctrl** and **Shift**, and press **F10**. The screen gets darker.
-2. Hold the left mouse button and draw a box around the text. Let go.
-
-Changed your mind? Press **Esc** while the screen is dark.
-
-To lift the area, press **Ctrl+Shift+F10** again. Then the whole window counts again.
-
-Good to know:
-
-- Choosing an area also turns BoldingText on.
-- The area counts only for the window you were in. Other windows get bold letters everywhere.
-- The area stays in its place on the screen. It does not move with the window.
-- Words that are only partly inside stay as they are.
-- The area stays when you turn the bold letters off and on. When you close the window or quit
-  BoldingText, it is gone.
-
-You can also right-click the symbol near the clock and choose **Select an area…** or **Lift the selected area**.
 
 ## Programs that do not share their text
 
 Some programs show text but do not share it with Windows. BoldingText then looks at a picture of the window and
-recognises the words in it. This starts by itself after a few seconds.
+recognises the words in it. This starts by itself, also in games.
 
 - It happens on your computer. The picture is not saved and not sent anywhere.
-- It needs a **Windows language pack** with text recognition. Many computers have one. If not, a message tells you.
-- It takes a moment. After every change in the window, the bold letters come back a little later.
+- It needs a **Windows language pack** with text recognition. Many computers have one. If not, the settings tell you.
+- In a game, new text can take 2 seconds or more until it is bold.
 - It can miss words, or make a letter too many or too few bold.
-- Password fields are left out.
-
-Some windows do not even say what they show, such as games and remote desktops. A password could be in there without
-BoldingText knowing. So nothing becomes bold in them by itself.
-
-You can still **choose an area** there with **Ctrl+Shift+F10**. Then the text in this area becomes bold.
-
-- First you see a short message. It says that password fields cannot be recognised in this window.
-- **A password you can see in the area is read, too.** It stays on your computer and is not saved.
-- Do you not want that? Press **Ctrl+Shift+F10** while the message is there. Then nothing is read.
-- If you do nothing, it starts when the message is gone, after about 9 seconds.
-- The message comes once for each window.
-
-Draw the area only around the text you want to read. If there are buttons in it, it may not work.
+- Games that take the whole screen for themselves ("exclusive full screen") do not work. Choose "borderless" or "windowed"
+  in the settings of the game.
 
 ## Change how it looks
 
@@ -129,7 +95,7 @@ Every change works at once. There is nothing to save.
 - **Length**: how much of each word is bold. It starts at 40 percent and goes from 10 to 100.
 - **Weight**: how bold the letters are. **SemiBold** is the lightest, **Black** the strongest.
 - **Shortcut**: the keys that turn it on and off. Choose **Ctrl+Shift** or **Alt+Shift**, and one more key.
-- **Area**: the keys that choose a part of the screen or lift it.
+- **Also show the emphasis in screenshots and shared screens**: normally, a screenshot shows the original text.
 - **Sample text…**: opens a window with text to try things out.
 - **Quit**: ends BoldingText.
 
@@ -146,7 +112,7 @@ clock. **Blue** means on, **grey** means off.
 
 Can't see it? Click the small arrow there. Windows often puts symbols behind it.
 
-Right-click the symbol to open its menu: **Emphasis on**, **Select an area…**, **Settings…** and **Quit**.
+Right-click the symbol to open its menu: **Emphasis on**, **Settings…** and **Quit**.
 
 Still can't find it? Start BoldingText again. This opens the settings of the one that is running.
 
@@ -169,25 +135,26 @@ Other programs may work, but this is not tested.
 It does not work with:
 
 - pictures on web pages, and other pictures in a window that shares its text,
-- windows that do not say what they show, such as games and remote desktops, unless you choose an area there,
-- programs that run as administrator.
+- games that take the whole screen for themselves,
+- some programs that run as administrator.
 
 It can recognise text in some other windows; see
-[Programs that do not share their text](#programs-that-do-not-share-their-text). Scanned pages work at best on a clean,
-plain background. This is not tested.
+[Programs that do not share their text](#programs-that-do-not-share-their-text). Scanned pages work at best on a clean
+background. This is not tested.
 
 Some words stay as they are, on purpose:
 
 - words that are already bold or underlined, such as headings and most links,
 - numbers and web addresses,
-- very pale text, and text on pictures,
+- very pale text, and on web pages also text on pictures,
 - text in a font that is not on your computer, as on some web pages,
 - scripts without capital letters, such as Arabic, Chinese or Hebrew.
 
 You may also notice:
 
 - When you select text, the coloured marking and the cursor can be hidden under a bold word.
-- Text that keeps changing, such as a running clock, makes the bold letters go away for a moment.
+- A word that keeps changing, such as a running clock, loses its bold letters for a moment each time.
+- While you scroll smoothly, the bold letters follow a little behind.
 
 **Will it help you?** Nobody can promise that. Individual benefits may vary. Some people like bold beginnings,
 others find them distracting. BoldingText is a reading preference. It is not a medical product.
@@ -198,14 +165,10 @@ others find them distracting. BoldingText is a reading preference. It is not a m
 | --- | --- |
 | Nothing happens when you press the keys | Look for the symbol near the clock. If it is not there, start BoldingText. |
 | "… is used by another program" | Choose another shortcut in the settings. |
-| "There is no window in front" | Click into the text first. Then press the keys again. |
-| "No readable text found in this window" | There is too little text, or the program runs as administrator. Read the rest of the message: it says if a language pack is missing. |
-| "… Windows has no language pack with text recognition" | Open the Windows settings, then **Time & language** and **Language**. Add your language. Then try again. |
-| "This window does not say what it shows" | A password cannot be ruled out there, so nothing becomes bold by itself. You can [choose an area](#programs-that-do-not-share-their-text). |
-| "Password fields cannot be recognised in this window" | Is there a password in your area? Then press **Ctrl+Shift+F10** to lift it. If not, just wait. |
-| "BoldingText could not find out what this window shows" | The program did not answer properly, or it runs as administrator. Nothing becomes bold there, also not in an area. Try again a little later. |
-| "There is no text of this window in the selected area" | Move the window into the area, or press **Ctrl+Shift+F10** to lift the area. |
-| "The text here stays as it is" | The font or the colours are too hard to match. Try another page. |
+| "No text found in the window in front" (in the settings) | There is no text, or it is hard to recognise. If a language pack is missing, the message says so. |
+| "… Windows has no language pack with text recognition" | Open the Windows settings, then **Time & language** and **Language**. Add your language. Then switch BoldingText off and on. |
+| "Your version of Windows is too old for this" | Update Windows. BoldingText needs Windows 10 version 2004 or newer. |
+| A screenshot does not show the bold letters | This is normal. You can change it in the settings. |
 | Only some words are bold | This is normal. See [What it cannot do](#what-it-cannot-do). |
 | It distracts you | Choose a shorter **Length** or a lighter **Weight**, or turn it off. |
 
@@ -217,12 +180,11 @@ this. Everyone can read what you write there, so leave out anything private.
 Everything stays on your computer.
 
 - BoldingText does not use the internet. It has no account and collects nothing about you.
-- It looks at the text and the picture of the window you are reading. Both are held in memory only and are never saved.
-- If a program does not share its text, Windows recognises it in that picture, on your computer.
-- It does not read password fields that Windows knows. They are erased from the picture before any text is recognised.
-- If a window does not say what it shows, no text is recognised there, unless you choose an area. A password you can see in
-  that area is then read, too, but only on your computer.
-- It saves one small file, with your settings: length, weight and the two shortcuts. A selected area is not saved.
+- While it is on, it reads the text of **all windows you can see**, also from a picture of them. **A password you can see on
+  the screen is read, too.** Password fields that show only dots give nothing away.
+- All of this is held in memory only. It is never saved and never sent anywhere.
+- If a program does not share its text, Windows recognises it in the picture, on your computer.
+- It saves one small file, with your settings: length, weight, the shortcut and whether screenshots show the bold letters.
 - It does not change the other program or your documents.
 
 Windows itself may check a downloaded file with Microsoft before the first start. BoldingText has no part in that.

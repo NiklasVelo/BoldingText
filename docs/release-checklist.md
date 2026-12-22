@@ -11,8 +11,8 @@ The release workflow only prepares. It never publishes: a person does that in th
 - [ ] `Version` in `Directory.Build.props` is right. It is the only place.
 - [ ] `CHANGELOG.md` has a section for this version with the date instead of "not released yet".
 - [ ] README and both guides describe what this version does, and nothing it does not do.
-- [ ] The promises about privacy in the README, both guides and [SECURITY.md](../SECURITY.md) fit what
-      [Text recognition](text-recognition.md) describes.
+- [ ] The promises about privacy in the README, both guides and [SECURITY.md](../SECURITY.md) fit what the app
+      does, and say openly that visible passwords are read, too.
 - [ ] No text promises an effect or makes a medical claim. The note about France is in the README.
 - [ ] The build workflow is green on the last commit of `main`.
 
@@ -39,16 +39,13 @@ is used every day, and the ZIP from the trial run.
 - [ ] The words lie exactly on the original, also with display scaling such as 125 or 150 percent, and on a second monitor.
 - [ ] The symbol near the clock: colour, menu, double-click.
 - [ ] Every setting works and is still there after a restart.
-- [ ] A password field stays untouched.
-- [ ] Text recognition: in a program that does not share its text, the words become bold after a few seconds, and old
-      bold letters are gone soon after scrolling. A password field in such a window stays untouched.
-- [ ] A window that does not say what it shows, such as a remote desktop or a game, only leads to the message. In an area
-      selected there, the hint comes first, and the words become bold after it has gone. Lifting the area while the hint is
-      there keeps everything as it is. The hint does not come back when the window changes.
-- [ ] A program that runs as administrator only leads to a message, also with a selected area.
-- [ ] Without a Windows language pack for text recognition, the message says so.
-- [ ] The area: draw it with **Ctrl+Shift+F10**, cancel with **Esc**, lift it, and the same from the menu near the clock.
-      Also on a second monitor. Another window is emphasised as a whole; back in the first, the area is still there. After **Quit** and a new start, it is gone.
+- [ ] One press of the shortcut emphasises all visible windows, on every monitor. A new window follows by itself.
+- [ ] Nothing blinks: read a page, scroll slowly and quickly, type in a line, and watch the other lines meanwhile.
+- [ ] A game or another window that does not share its text: the words become bold by themselves and stay steady while the
+      picture moves.
+- [ ] A window without text: nothing happens, and no message appears.
+- [ ] Without a Windows language pack for text recognition, the settings say so.
+- [ ] A screenshot shows the original. With the setting for screenshots, it shows the emphasis.
 - [ ] A window that half covers the text: the visible part of the lines stays bold, and nothing is drawn on that window.
 - [ ] Read with it for a while. It does not get in the way, and the PC stays fast.
 - [ ] After **Quit**, the bold letters and the symbol are gone.

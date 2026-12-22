@@ -19,14 +19,11 @@ Above all, anything that breaks these promises:
 - BoldingText does not use the network.
 - Text and pictures from the screen are not written to disk or to a log.
 - Text recognition runs on the computer itself.
-- Password fields that Windows knows are not read, not even in a selected area. For text recognition, they and everything
-  that could be one are erased from the picture first.
-- In a window that does not say what it shows, nothing is recognised unless the user selects an area there. Before the first
-  time, a hint says that a password in that area would be read, too. If asking the window fails or takes too long, that does
-  not count as such a window, and nothing is recognised.
 
-A password that can be seen in an area the user has selected in such a window is read, but only in memory. That is known and
-not a security problem. How this works and where it ends: [docs/text-recognition.md](docs/text-recognition.md#passwords-and-other-protected-content).
+While it is switched on, BoldingText reads the text of all visible windows. **That includes passwords that can be seen on the
+screen.** They are not treated differently from other text, stay in memory only, and never leave the computer. That is
+intended and not a security problem. A way for this text to get into a file, a log, another program or the network would be
+one. How it works: [docs/architecture.md](docs/architecture.md) and [docs/text-recognition.md](docs/text-recognition.md).
 
 ## Supported versions
 

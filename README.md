@@ -3,8 +3,9 @@
 BoldingText is a reading aid for Windows. It emphasises the first letters of each word, directly on top of the original
 text: **Th**is **i**s **wh**at **i**t **lo**oks **li**ke.
 
-> **Early prototype.** BoldingText can now emphasise text in other programs. It is made for Notepad and for web pages in
-> Microsoft Edge so far. Expect gaps: words that cannot be matched safely keep their original look.
+> **Early prototype.** BoldingText emphasises the text in all windows at once. It is made for Notepad, for web pages in
+> Microsoft Edge and, by text recognition, for windows that do not share their text. Expect gaps: words that cannot be
+> matched safely keep their original look.
 
 ## How to use it
 
@@ -13,43 +14,42 @@ short:
 
 1. Start BoldingText. A small window with the settings opens, and a symbol appears in the notification area of the
    taskbar (perhaps behind the small arrow there).
-2. Click into a window with text and press **Ctrl+Shift+F9**. The same shortcut switches the emphasis off again.
+2. Press **Ctrl+Shift+F9**, wherever you are. The text in all windows is emphasised, on all monitors. The same shortcut
+   switches everything off again.
 
-While it is on, the emphasis moves on to whatever window you bring to the front, one window at a time. You can close the
-settings; BoldingText keeps running. The symbol has a menu with on/off, an area, settings and quit. Starting BoldingText
-again also brings the settings back.
-
-To emphasise only a part of the screen, press **Ctrl+Shift+F10** and draw the area with the mouse (Esc cancels). The same
-shortcut lifts it again. The area counts only for the window you were in when you drew it; other windows are emphasised as
-a whole. It stays in its place on the screen when that window moves, until you lift it, close the window or quit
-BoldingText.
+New windows follow by themselves. If a window has no text, nothing happens there. You can close the settings; BoldingText
+keeps running. The symbol has a menu with on/off, settings and quit. Starting BoldingText again also brings the settings
+back.
 
 | Setting | Values |
 | --- | --- |
 | Length | How much of each word is emphasised, 10 to 100 percent |
 | Weight | How bold it is: semi-bold, bold or black |
-| Shortcut, Area | The two shortcuts: Ctrl+Shift or Alt+Shift with a letter, a digit or F1 to F11 |
+| Shortcut | Ctrl+Shift or Alt+Shift with a letter, a digit or F1 to F11 |
+| Screenshots | Whether screenshots and shared screens show the emphasis, too. Normally they show the original |
 
-Changes take effect at once. If a word would become too wide, its emphasis is a little shorter than chosen. If another program already uses a shortcut, the window says so and the old one stays. The
-settings are kept in `%APPDATA%\BoldingText\settings.json`. If that file is missing or broken, the default values apply.
+Changes take effect at once. If a word would become too wide, its emphasis is a little shorter than chosen. If another
+program already uses a shortcut, the window says so and the old one stays. The settings are kept in
+`%APPDATA%\BoldingText\settings.json`. If that file is missing or broken, the default values apply.
 
 ## What it does today
 
-- Redraws each word with an emphasised beginning on a transparent overlay, in the place, width, font, size and colours of
-  the original. The other program is not changed.
+- Draws the emphasis on a transparent overlay above each window, in the place, width, font, size and colours of the
+  original. The other program is not changed.
 - Stays directly above the window and below everything that covers it. It follows when the window moves and hides when it
   is minimised or closed.
-- Notices when you scroll, resize or type and when a page loads more text. It then hides, shows the original, and comes
-  back shortly after the last change. Old text can stay visible above new text for a moment, until the change is noticed.
+- Leaves the emphasis of a word alone as long as the word itself does not change, whatever happens around it.
+- Takes the emphasis along when you scroll. New lines get theirs shortly after. If a word changes, only that word shows its
+  original look for a moment.
 - Lets mouse clicks through and never takes the focus, so you can keep typing, clicking and scrolling.
 - Reads only the part in view, with a time limit, and stays usable if the other program is slow.
-- Checks less often while nobody uses the computer.
+- Looks less often at windows in the background, and while nobody uses the computer.
 - Has a window with sample text to try the settings on.
 - Is built for monitors with different scaling (per-monitor DPI).
 
 The text comes from Windows UI Automation, the interface screen readers use. Where exactly each word is, and in which
 colours, is checked in a picture of the screen that never leaves the memory. If a window does not share its text, the text
-recognition of Windows finds it in such a picture.
+recognition of Windows finds it in such a picture, by itself and in the whole window.
 
 ## What works and what does not
 
@@ -57,26 +57,28 @@ recognition of Windows finds it in such a picture.
 | --- | --- |
 | Notepad, Microsoft Edge with ordinary web pages | Made for these; the start test on Windows checks them |
 | Other browsers based on Chromium, other programs that share their text | May work; not tested |
-| Programs that share no text, but say what they show | Text recognition (OCR) of Windows takes over after a few seconds; needs its language pack |
-| Programs that do not even say what they show, such as games and remote desktops | Only in an area you select yourself, after a short hint: password fields cannot be recognised there |
-| Programs that run as administrator | Does not work, not even in a selected area; a message says so |
-| Text in pictures and scanned documents | Only in windows without other text, and only on a plain background |
+| Windows that share no text, such as games and remote desktops | Text recognition (OCR) of Windows takes over by itself; needs its language pack. Checked with a window that behaves like a game, not with real ones |
+| Games in exclusive full screen | Do not work, because no other window can lie above them. A borderless window works |
+| Programs that run as administrator | Perhaps by text recognition; not tested |
+| Text in pictures and scanned documents | Only in windows without other text |
+| Windows older than Windows 10 version 2004 | Does not work; the settings say so |
 
 These words keep their original look on purpose:
 
-- text on pictures, gradients or changing colours, and very pale text,
+- very pale text, and in programs that share their text also text on pictures and gradients,
 - text that is bold or underlined already, such as headings and most links,
 - text in fonts that are not installed, which includes many web fonts,
 - words with emoji, and scripts without upper and lower case, such as Arabic, Hebrew, Chinese, Japanese, Korean or Thai,
 - numbers and addresses,
-- lines that are cut off at the edge of the window,
-- password fields, and in programs other than browsers also the line around them.
+- lines that are cut off at the edge of the window.
 
 Known problems:
 
 - The text selection and the cursor are hidden where they lie under a redrawn word.
-- If the visible text keeps changing, such as a running clock, the emphasis keeps disappearing for a moment.
-- After a window has moved, the original shows briefly before the emphasis comes back.
+- A word that keeps changing, such as a running clock, keeps losing its emphasis for a moment.
+- While text moves smoothly, the emphasis follows a little behind.
+- New text above a moving background, as in games, can take 2 seconds or more until it is emphasised.
+- Text recognition now and then misses words, takes a symbol for a word, or makes a letter too many or too few bold.
 - On web pages, text that a page places outside of the element it belongs to can be missed.
 - BoldingText does not start with Windows by itself, and the settings window is only in English.
 
@@ -91,16 +93,10 @@ is a reading preference, not a medical or therapeutic product.
 - Everything happens on your computer. BoldingText has no network access, no account and no telemetry.
 - Text and pictures from the screen are held in memory only. They are not written to disk or to a log.
   The only file BoldingText writes holds the settings.
-- Text recognition works on your computer, too. Password fields, and everything that could be one, are erased from the
-  picture before; see [docs/text-recognition.md](docs/text-recognition.md).
-- One exception, only if you choose it: some programs, such as games and remote desktops, do not say what they show. If you
-  select an area in such a window, a password that can be seen in it is read like any other text. BoldingText tells you so
-  before it reads anything there. That text stays in memory on your computer, too. Password fields that are known are still
-  left out.
-- Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
-  on web pages it asks this for every element in view. Unless the answer is a clear "no", the text of the element is not
-  read. Text recognition also accepts elements that take no input, such as labels and pictures, and the area you have
-  selected in a window that does not say what it shows.
+- Text recognition works on your computer, too.
+- **While it is on, BoldingText reads the text of all windows you can see, passwords included if they are visible.** It makes
+  no difference between a password and other text. All of it stays in the memory of your computer and is forgotten when the
+  text is gone or the emphasis is switched off.
 
 ## Build and run
 
@@ -125,7 +121,7 @@ first start of a downloaded copy.
 The same source gives the same files. What was checked and how to compare:
 [docs/reproducible-builds.md](docs/reproducible-builds.md).
 
-To check on Windows that this exe works on its own window, on Notepad and on Edge (this uses the mouse and keyboard for a
+To check on Windows that this exe works on windows of the test, on Notepad and on Edge (this uses the mouse and keyboard for a
 few minutes, so leave them alone, and stores pictures of these windows; it needs no
 network, and it puts your settings back at the end). Quit BoldingText first:
 

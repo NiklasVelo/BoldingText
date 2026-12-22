@@ -31,10 +31,9 @@ private.
 ## Rules that do not change
 
 - Everything stays on the computer of the user: no network access, no telemetry.
-- Text and pictures from the screen are never written to a file or a log. Known password fields are not read, and
-  text recognition never gets to see them. If a password cannot be ruled out, nothing is recognised, except in an area the
-  user has selected in a window that says nothing about its content, and only after the hint. A failed question is never
-  taken for such a window.
+- Text and pictures from the screen are never written to a file or a log. They stay in memory only.
+- The emphasis must not blink. Never hide it in order to read again: keep it until the new one is there, and change only the
+  words that have changed.
 - No promises about reading faster or better, and no medical claims, neither in the app nor in the documentation.
 - Texts for users are short and plain.
 - New packages only for a good reason. Commit the changed `packages.lock.json` with them.

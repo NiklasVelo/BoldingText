@@ -2,14 +2,14 @@
 
 | Project | Contents | Runs on |
 | --- | --- | --- |
-| `BoldingText.Core` | Word rules, reading rules, finding words in a picture, layout, change tracking | Any system |
+| `BoldingText.Core` | Word rules, reading rules, finding words in a picture, following them, layout, choice of windows | Any system |
 | `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, settings, sample text | Windows |
 | `BoldingText.Core.Tests` | Tests for the library | Any system |
 | `BoldingText.StartTest` | Starts the built app and uses it from outside | Windows |
 | `BoldingText.Pack` | Makes the ZIP for a release and compares two builds | Any system |
 
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
-Text recognition, the selected area and partly covered lines have a page of their own:
+Text recognition and partly covered lines have a page of their own:
 [text-recognition.md](text-recognition.md).
 The name shown to users and the version are set once, as `Product` and `Version` in `Directory.Build.props`.
 
@@ -25,99 +25,113 @@ shortcut (`GlobalHotkey`) and the `EffectController`. A second start only shows 
   one is registered before the old one is given up.
 - **Windows Forms** is used for the symbol alone. It is part of the same runtime as WPF, not a package.
 
-There are two paths. The app's own **sample window** has a known look and serves for trying out settings
-(`OverlayController`). Windows of **other programs** are handled by `PageOverlay`. Both share the word rules, the overlay
-window and the scheduler.
+The **sample window** is treated exactly like a window of another program. All other windows of the app stay as they are.
 
-## Other programs: from text to overlay
+## One switch for all windows
 
-`EffectController` gets the shortcut and starts or ends a `PageOverlay` for the window in front. While switched on, it
-moves on when another window comes to the front (`FollowDecision`), but not for the app's own windows, the taskbar, the
-start menu or a dialog of the emphasised window. If the user asked for a window without text, and text recognition does not help either, it says so and switches off;
-if it only followed there, it keeps looking quietly.
+`EffectController` switches the emphasis on and off for the whole computer. While it is on, it asks Windows for all
+visible windows and their order every 15 ms (50 ms at rest), and four times a second `WindowChooser` decides which of them
+get a `PageOverlay`:
+
+- every window of another program of which something can be seen, on all monitors, up to 12;
+- not the desktop, the taskbar and the start menu, not menus and tooltips, and nothing below a layer that lets clicks
+  through is taken for covered;
+- the window in front first. The others start half a second later, are looked at less often, and wait behind it for text
+  recognition.
+
+A window without text simply stays as it is. Nothing pops up, and nothing is switched off. The settings say in one line how
+many words are emphasised. A window that is minimised or covered keeps its words for a minute; when it comes back, they are
+checked and shown without reading again.
+
+All windows at once do not cost much more than one, because looking at a window that has not changed is only a comparison of
+two pictures. In a measurement with the library alone (1920 x 1080, 660 words, a server processor) that took 1 ms if nothing
+had changed and about 10 ms if everything had to be compared. Taking the picture comes on top. The start test measures both
+together on Windows.
+
+## Looking and reading
+
+Two things happen side by side for each window. This is what keeps the emphasis from blinking.
+
+**Looking** (`PageOverlay.Look`) takes a picture of the window every 30 to 60 ms while something happens in the window in
+front, every 200 ms at rest, and every 400 ms for other windows. It asks the program nothing. `WordFollower` then decides
+for **each word on its own**:
+
+1. *It is unchanged:* its emphasis stays. `WordPrint` compares the strokes of the letters with the picture in which the word
+   was found. What happens beside the word does not matter. After text recognition, not even what moves behind it matters,
+   because only the added strokes are drawn. The blinking text cursor does not count.
+2. *It has moved:* if several words are missing, their distance is looked for, up, down and sideways. All words found there
+   take their emphasis along. This covers scrolling, and also a new line that pushes the rest down.
+3. *It is gone:* only this emphasis disappears, with the next picture.
+
+**Reading** asks the program or recognises text, which takes a tenth of a second up to a few seconds. It never hides
+anything. When it is done, the new words are compared with the present picture and added (`WordFollower.Merge`). Whatever is
+shown and still right stays the same object and is not even drawn again.
+
+`ChangeMap` says when to read. It remembers in squares of 16 pixels which content has been read, several per square. So a
+blinking cursor or a button that lights up is read once and not every time. New content is read as soon as it has rested for
+100 ms, at most as often as the last reading took. What never rests, such as a film, leads to a reading only every 1.5 s or
+less often.
+
+After a change of the settings, the old emphasis stays until everything has been read again, and is replaced in one step.
+
+### The overlay is never in the app's own pictures
+
+Looking needs the original, not the emphasis on top of it. The overlay therefore asks Windows to leave it out of all
+pictures of the screen (`SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE`). People see it all the time, and it never
+has to be hidden. This has two consequences:
+
+- It needs Windows 10 version 2004 or newer. On older versions, the app says so and stays off.
+- Screenshots and shared screens show the original. If someone wants the emphasis in them, there is a setting. Then the
+  overlays are left out only for the moments in which the app takes its own pictures. That makes it a little slower.
+
+## Reading: from text to emphasis
 
 1. **Find** (`PageFinder`, `TargetChooser`). Looks for a document whose text can be read with positions: the one around
    the keyboard focus, or the first in the window. Input fields count only if there is no document, so that a browser's
-   address bar never wins over the page. Browsers prepare their pages only when a program first asks, so the search is
-   repeated for a few seconds before a message appears.
-2. **Read** (`PageReader`, `UiaPage`). Asks for `IsPassword` first, also for the fields inside the page. Text that touches
-   a field without a clear "no" is left out *before* it is asked for. Per line, there is one request for the place and
-   one for the text. Fonts are asked for all lines at once and split up only where they differ (`LookResolver`).
+   address bar never wins over the page. An element that fills less than a quarter of the window does not count: then
+   recognising the whole window helps more.
+2. **Read** (`PageReader`, `UiaPage`). Per line, there is one request for the place and one for the text. Fonts are asked for
+   all lines at once and split up only where they differ (`LookResolver`).
    - **Browsers based on Chromium** are asked for the elements in view, level by level (`VisibleTextWalk`). Whatever lies
-     outside the view is not opened, and neither is anything that could be a password. Each text found is then split
-     into its lines. The browser also reports the end of the line before, one pixel wide, and nothing for lines out of
-     view; `LinePlace` tells such remnants from lines.
-   - **Other programs** are asked for their visible text ranges and, with one request, for all fields.
-3. **Take a picture** (`ScreenCapture`). Copies the text area of the screen into memory while the overlay is empty. Areas
-   of password fields are erased from the copy. If anything moved since the reading, everything is thrown away.
+     outside the view is not opened. Each text found is then split into its lines. The browser also reports the end of the
+     line before, one pixel wide, and nothing for lines out of view; `LinePlace` tells such remnants from lines.
+   - **Other programs** are asked for their visible text ranges.
+3. **Take a picture** (`ScreenCapture`), once before the first question and once after the last. Words that do not look the
+   same in both are left out and read again.
 4. **Match** (`PageLayout`, `FontMatcher`, `TextColors`). Looks for each word in the picture. It must begin and end where
    the font says, be as high as expected and have gaps on both sides. Background and text colour come from the pixels; a
    reported colour is used only if the pixels agree. The font size is measured on each line, and most lines have to
-   agree; a browser can report the text of a whole paragraph with the place of the only line in view. **Whatever does not fit keeps its original look.**
-   Bold text is wider and is narrowed to the width of the original. Where that would distort it too much, the emphasis is
-   shortened until it fits (`EmphasisFitter`), so that more length or weight never leads to fewer emphasised words.
+   agree; a browser can report the text of a whole paragraph with the place of the only line in view. **Whatever does not
+   fit keeps its original look.** Bold text is wider and is narrowed to the width of the original. Where that would distort
+   it too much, the emphasis is shortened until it fits (`EmphasisFitter`), so that more length or weight never leads to
+   fewer emphasised words.
 5. **Draw** (`PageRenderer`). Fills the area of each word with its background colour and draws the word on top. This also
-   happens on the worker; the UI thread only shows the finished drawing.
+   happens on the worker; the UI thread only shows the finished drawing. Each word has a drawing of its own, so moving it
+   draws nothing anew.
 
-Matching in a picture replaces the four or more requests per word that the test window needs. It also proves that font,
-size and place are right, which programs report unreliably.
+If there is no text, if none of it can be found in the picture, or if the program does not answer, text recognition takes
+over; see [text-recognition.md](text-recognition.md).
 
-## Other programs: staying in place
+## Staying in place
 
 - **Order.** The overlay has no owner. If it belonged to a window of another program, Windows would join the input of
-  both, and one hanging program would block the other. Instead, `Stacking` checks every 15 ms that no visible window lies
-  between the target and the overlay, and `PlaceAbove` corrects it.
-- **Moving, minimising, closing** are followed in the same step, moves also through window events.
-- **Scrolling.** A quick check every 75 ms asks for the place of a few lines, without reading text.
-- **Typing and loading.** Three things show that the content has changed, and any of them hides the overlay:
-  - Window events and UI Automation events of the program (`ContentEventWatcher`). They do not say whether the visible
-    text has changed, so they only bring the next check forward.
-  - The text check compares just the lines that are emphasised, at least every 600 ms (`PageReader.CheckLines`). An input
-    field is asked again whether it has become a password field.
-  - The full check reads everything in view again, every 3 to 10 s. It finds text that was added elsewhere. Classic edit
-    controls cannot read single lines again, so for them it takes the place of the text check.
-
-  After such a change, the overlay returns when nothing has happened for 300 ms, or after 1.5 s in a window that never
-  rests.
-- **At rest.** Without input for 1.5 s and without changes, the checks for scrolling become rare (`Attention`). All checks
-  pause longer if the program is slow (`CheckPacing`), so that they take only a small share of its time.
-- **Another page in the same window** is noticed by the window title and by asking for the first page again.
-- **Uncovered text.** Words below another window are left out, but not the rest of their line; when that window goes away, they are added.
-- **Time limits.** Reading stops after 2 s. If a single request does not return, the overlay disappears after 3 s. Each
-  `PageOverlay` has a thread of its own (`AutomationWorker`), so a hanging program holds up nothing else.
-
-## Test window: from text to overlay
-
-1. **Capture** (`TextCapture`, on a worker thread). Asks for `IsPassword` first and stops unless the answer is a clear
-   "no". Then reads the visible lines, lets `WordEmphasizer` find the words, and asks for the rectangle of each word.
-   The state is read again at the end; if anything moved meanwhile, the result is thrown away.
-2. **Layout** (`OverlayLayout`). Converts physical pixels to the overlay's units. Bold text is wider, so each word is
-   narrowed to its original width. If that would distort it too much, or the line is cut off at the edge, the original
-   stays visible.
-3. **Drawing** (`OverlayWindow`). Fills the area of each word with the background colour and draws the word on top.
-   Everything between the words stays transparent.
-
-`WordEmphasizer` returns positions and never changes the text. It works on user-perceived characters, so accents,
-umlauts and emoji are never split.
-
-## Test window: staying in sync
-
-`RefreshScheduler` follows one rule: better the original for a moment than emphasised words in the wrong place.
-
-- **Moved:** the overlay moves along at once and is captured again when the window rests.
-- **Resized, scrolled, edited:** the overlay clears at once and comes back after 50 ms without further changes.
-- A result is shown only if nothing has changed since its capture started.
-
-Changes arrive as window events and UI Automation events. Not every change raises one, so the state is also compared
-every 75 ms while the overlay is on.
+  both, and one hanging program would block the other. Instead, `Stacking` checks with every tick that no visible window
+  lies between the target and the overlay, and `PlaceAbove` corrects it.
+- **Moving.** The overlay always lies exactly on the window. Places of words count from its corner, so they move along at
+  once and stay valid.
+- **Uncovered text.** Words below another window are neither compared nor changed. When that window goes away, they are
+  checked, and new ones are read.
+- **Time limits.** Reading stops after 3 s. If a single request does not return within 4 s, text recognition goes on without
+  the program. Each `PageOverlay` has a thread of its own for questions (`AutomationWorker`), so a hanging program holds up
+  nothing else. Its emphasis stays, because looking does not need the program.
 
 ## Decisions
 
 - **UI Automation never runs on the UI thread.** A request to a window of the same thread would wait for itself.
-- **Above the test window, the overlay is owned by it.** Windows then keeps it in place and minimises both together. For
-  other programs see above.
-- **The test window asks for one rectangle per word**, other programs for one per line: every request to another process
-  takes time.
+- **No questions about password fields.** Everything stays in the memory of the computer, so there is nothing to protect it
+  from, and every exception was a gap in the emphasis. The documentation says openly that visible passwords are read.
+- **No area to select.** An earlier version could emphasise only a part of one window. With a switch for all windows that
+  has no clear meaning any more, and it needed a second shortcut and its own rules in every step.
 - **Chromium is never asked for its visible text ranges** (`GetVisibleRanges`). For every line of the whole page it adds
   up the text from the beginning to find the place of the line. This takes ten seconds for a page of 600 paragraphs, at
   every call, and the browser stands still meanwhile. The start test measures it at the very end, to show whether this
@@ -133,34 +147,43 @@ every 75 ms while the overlay is on.
 ## Start test
 
 `BoldingText.StartTest` runs in the build workflow after publishing. It starts the published exe on the desktop of the
-runner and needs no test mode in the app: it presses the real shortcut and compares pictures of the screen. It has these
-parts, and all of them run even if one fails:
+runner and needs no test mode in the app: it presses the real shortcut and compares pictures of the screen. For that, it
+switches on the setting that shows the emphasis in screenshots. The app then takes its overlays out of the screen for
+moments that nobody sees but a picture can catch. Windows tells about it, so `AppDriver.Capture` takes such a picture again.
+The parts, all of which run even if one fails:
 
-- **Test window:** the settings open the sample text, the overlay lies on the text and lets clicks through, and the text is bolder with it than without.
 - **Settings:** a shortcut that the test holds itself is refused and the old one stays; a free one works at once and is in the
-  file. The app starts with a broken settings file.
-- **Messages:** a window with only a password field, a window without text and a window that does not say what it shows
-  each lead to the right message.
-- **Text recognition** and **silent window:** see [text-recognition.md](text-recognition.md#start-test).
+  file. The app starts with a broken settings file. The sample text is emphasised like any other window.
+- **Several windows:** one press emphasises two windows side by side, first the one in front, without bringing another one to
+  the front. A window that opens later follows by itself. Going to the other window does not cost a single word in either. A
+  window without text leads to no message. The next press gives all windows their original look.
+- **Screenshots:** with the usual setting, a picture of the screen shows exactly the original, and in three seconds of rest
+  not a single word is changed. That proves that the app never sees its own drawing.
+- **Text recognition** and **moving picture:** see [text-recognition.md](text-recognition.md#start-test).
 - **Notepad** and **Edge** with a local text file and a local web page, without network:
   - at least 60 percent of the visible words are emphasised, and the text is bolder;
   - the overlay takes no focus and lets clicks through;
   - it follows moving and resizing, stays below a window that covers the text, hides when minimised, and fits again after
     scrolling;
   - of lines that are half covered, the other half is emphasised, and no pixel of the covering window changes;
-  - with a selected area, only the text in it is emphasised, and without it all is as before;
   - each longer emphasis makes the text bolder, no length or weight leads to fewer emphasised words than 40 percent, and
     the way back leads to the same picture;
-  - the emphasis moves on to another window and back;
-  - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1.5 s, and the
+  - **while something changes elsewhere** (ten letters typed into the first line, a number that counts on the page), a film
+    must not show a single picture in which the emphasis of the other text is incomplete;
+  - **after scrolling**, lines that could be seen before must not be without their emphasis for more than 0.5 s, with the
+    slower setting for screenshots;
+  - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1 s, and the
     overlay looks the same as after switching it off and on;
   - the processor time at rest is measured, without a limit;
   - the app answers while it waits for the program;
-  - the overlay goes away when the window closes, and the app goes on.
-- **Only in Edge:** a second font and light text on dark are emphasised; text on a gradient and the password field do not
-  change by a single pixel.
+  - the overlay goes away when the window closes, and the emphasis stays on for the others.
+- **Only in Edge:** a second font and light text on dark are emphasised; text on a gradient does not change by a single pixel.
 - **Closing:** without its window the app goes on, a second start shows the settings again, and "Quit" ends it with exit
   code 0.
+
+A film takes its pictures as fast as that is possible, some ten a second. `Picture.MeasureEmphasis` tells for each how much
+of the expected emphasis is there. Pictures that show other text, such as a page on its way, are counted but not judged. How
+long the gaps were is in the log in any case.
 
 Lines cut off at the edge of the page are not counted: nobody can read them there, and they stay as they are on purpose.
 Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
@@ -178,8 +201,8 @@ A second step reads the log and shows the result of each part, the cause of a fa
 on the page of the run, which needs no login (`LogReport`). It works from the log alone, so it also reports parts that
 crashed, ran out of time or never started.
 
-The app itself tells how its last capture went: the chosen element, the time per kind of request, the windows that cover
-the text (class, program and place, never the title), how each font was chosen or why it was rejected, and the first word
+The app itself tells how it goes: the chosen element, the time per kind of request, how long looking takes, how many words
+have moved, gone or changed on the screen, the places of covering windows, how each font was chosen or why it was rejected, and the first word
 it did not find. This is the help text of its
 status line, so the start test can read it without a test mode.
 
@@ -187,10 +210,12 @@ status line, so the start test can read it without a test mode.
 
 - See the README for what keeps its original look.
 - Selection and cursor are hidden where they lie under a redrawn word; a change of the selection alone is not noticed.
-- Two browser tabs with the same title and a page that does not say it is hidden are told apart only by the full check.
+- While text moves smoothly, the emphasis follows a few hundredths of a second behind it.
+- New lines get their emphasis when scrolling pauses for a tenth of a second, plus the time for reading.
+- Words that change their size or smoothing while they move, as with zooming, lose their emphasis until they are read again.
+- If one letter is exchanged for another that covers nearly the same pixels, this is noticed only with the next reading.
+- Programs that draw to the whole screen alone (exclusive full screen) leave no room for an overlay.
 - On web pages, an element that lies outside its parent is missed if the parent is not in view.
-- That a password is not *read* is checked by the tests of the library. The start test can only show that the field stays
-  as it is on screen.
-- Without automated test on Windows: monitors with different scaling, virtual desktops, windows that always stay on top,
-  the symbol in the notification area, switching browser tabs, dark mode in Notepad, the newer Notepad of Windows 11 if
-  the runner has the classic one, and the password field of the test window.
+- Without automated test on Windows: monitors with different scaling, several monitors at all, virtual desktops, windows
+  that always stay on top, the symbol in the notification area, switching browser tabs, dark mode in Notepad, the newer
+  Notepad of Windows 11 if the runner has the classic one, and programs that run as administrator.
