@@ -3,20 +3,35 @@
 | Project | Contents | Runs on |
 | --- | --- | --- |
 | `BoldingText.Core` | Word rules, reading rules, finding words in a picture, layout, change tracking | Any system |
-| `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, test window | Windows |
+| `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, settings, sample text | Windows |
 | `BoldingText.Core.Tests` | Tests for the library | Any system |
 | `BoldingText.StartTest` | Starts the built app and uses it from outside | Windows |
 
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
 The name shown to users is set once, as `Product` in `Directory.Build.props`.
 
-There are two paths. The app's own **test window** has a known look and serves for trying out settings
+## The app around it
+
+`App` owns everything and runs until "Quit": the settings window, the symbol in the notification area (`TrayIcon`), the
+shortcut (`GlobalHotkey`) and the `EffectController`. A second start only shows the settings of the first.
+
+- **Settings** (`AppSettings`, `SettingsFile`). A small JSON file in the user's profile. Every value is checked on its
+  own; what is missing or wrong gets its default. Saving writes a second file first and then replaces the old one.
+- **Shortcut.** Always two modifiers and one key, so that it cannot take Ctrl+C away from other programs. The keys are
+  chosen from lists instead of pressed: a shortcut that another program has registered never reaches this window. The new
+  one is registered before the old one is given up.
+- **Windows Forms** is used for the symbol alone. It is part of the same runtime as WPF, not a package.
+
+There are two paths. The app's own **sample window** has a known look and serves for trying out settings
 (`OverlayController`). Windows of **other programs** are handled by `PageOverlay`. Both share the word rules, the overlay
 window and the scheduler.
 
 ## Other programs: from text to overlay
 
-`PageOverlaySwitch` gets the shortcut and starts or ends a `PageOverlay` for the window in front.
+`EffectController` gets the shortcut and starts or ends a `PageOverlay` for the window in front. While switched on, it
+moves on when another window comes to the front (`FollowDecision`), but not for the app's own windows, the taskbar, the
+start menu or a dialog of the emphasised window. If the user asked for a window without text, it says so and switches off;
+if it only followed there, it keeps looking quietly.
 
 1. **Find** (`PageFinder`, `TargetChooser`). Looks for a document whose text can be read with positions: the one around
    the keyboard focus, or the first in the window. Input fields count only if there is no document, so that a browser's
@@ -48,9 +63,19 @@ size and place are right, which programs report unreliably.
   both, and one hanging program would block the other. Instead, `Stacking` checks every 15 ms that no visible window lies
   between the target and the overlay, and `PlaceAbove` corrects it.
 - **Moving, minimising, closing** are followed in the same step, moves also through window events.
-- **Scrolling and editing.** A quick check every 75 ms asks for the place of a few lines, without reading text. A full
-  check compares the visible text at least 600 ms apart. Both pause longer if the program is slow (`CheckPacing`), so
-  that checks take only a small share of its time. UI Automation events bring them forward.
+- **Scrolling.** A quick check every 75 ms asks for the place of a few lines, without reading text.
+- **Typing and loading.** Three things show that the content has changed, and any of them hides the overlay:
+  - Window events and UI Automation events of the program (`ContentEventWatcher`). They do not say whether the visible
+    text has changed, so they only bring the next check forward.
+  - The text check compares just the lines that are emphasised, at least every 600 ms (`PageReader.CheckLines`). An input
+    field is asked again whether it has become a password field.
+  - The full check reads everything in view again, every 3 to 10 s. It finds text that was added elsewhere. Classic edit
+    controls cannot read single lines again, so for them it takes the place of the text check.
+
+  After such a change, the overlay returns when nothing has happened for 300 ms, or after 1.5 s in a window that never
+  rests.
+- **At rest.** Without input for 1.5 s and without changes, the checks for scrolling become rare (`Attention`). All checks
+  pause longer if the program is slow (`CheckPacing`), so that they take only a small share of its time.
 - **Another page in the same window** is noticed by the window title and by asking for the first page again.
 - **Uncovered text.** Words below another window are left out; when that window goes away, they are added.
 - **Time limits.** Reading stops after 2 s. If a single request does not return, the overlay disappears after 3 s. Each
@@ -106,18 +131,26 @@ every 75 ms while the overlay is on.
 runner and needs no test mode in the app: it presses the real shortcut and compares pictures of the screen. It has these
 parts, and all of them run even if one fails:
 
-- **Test window:** the overlay lies on the text and lets clicks through, and the text is bolder with it than without.
+- **Test window:** the settings open the sample text, the overlay lies on the text and lets clicks through, and the text is bolder with it than without.
+- **Settings:** a shortcut that the test holds itself is refused and the old one stays; a free one works at once and is in the
+  file. The app starts with a broken settings file.
 - **Messages:** a window with only a password field and a window without text each lead to the right message.
 - **Notepad** and **Edge** with a local text file and a local web page, without network:
   - at least 60 percent of the visible words are emphasised, and the text is bolder;
   - the overlay takes no focus and lets clicks through;
   - it follows moving and resizing, stays below a window that covers the text, hides when minimised, and fits again after
     scrolling;
+  - another length makes the text bolder, and the way back leads to the same picture;
+  - the emphasis moves on to another window and back;
+  - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1.5 s, and the
+    overlay looks the same as after switching it off and on;
+  - the processor time at rest is measured, without a limit;
   - the app answers while it waits for the program;
   - the overlay goes away when the window closes, and the app goes on.
 - **Only in Edge:** a second font and light text on dark are emphasised; text on a gradient and the password field do not
   change by a single pixel.
-- **Closing:** the app ends with exit code 0.
+- **Closing:** without its window the app goes on, a second start shows the settings again, and "Quit" ends it with exit
+  code 0.
 
 Lines cut off at the edge of the page are not counted: nobody can read them there, and they stay as they are on purpose.
 Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
@@ -148,5 +181,5 @@ status line, so the start test can read it without a test mode.
 - That a password is not *read* is checked by the tests of the library. The start test can only show that the field stays
   as it is on screen.
 - Without automated test on Windows: monitors with different scaling, virtual desktops, windows that always stay on top,
-  editing while the overlay is on, switching browser tabs, dark mode in Notepad, the newer Notepad of Windows 11 if
+  the symbol in the notification area, switching browser tabs, dark mode in Notepad, the newer Notepad of Windows 11 if
   the runner has the classic one, and the password field of the test window.
