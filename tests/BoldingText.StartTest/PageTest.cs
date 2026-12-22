@@ -53,6 +53,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CheckMinimize(with);
         CheckResize();
         CheckScroll();
+        target.MeasureVisibleRanges();
     }
 
     /// <summary>The overlay has to disappear with the window, and the app has to go on.</summary>
@@ -81,6 +82,9 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             Record("the picture", () =>
                 AppDriver.Save(Capture(GetBounds(_window)), Path.Combine(outputFolder, $"{name}-failure.png")));
             Record("the facts about the text", target.LogTextFacts);
+
+            // Last, because it can take long.
+            Record("the time for the visible ranges", target.MeasureVisibleRanges);
         }
     }
 
@@ -146,7 +150,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             return app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal);
         },
         app.DescribePageStatus);
-        log.Write($"Measured: {app.PageStatus} Read and placed in {app.PageDetails}. The app answered within {slowest} ms.");
+        log.Write($"Measured: {app.PageStatus} The app answered within {slowest} ms. Its report: {app.PageDetails}.");
 
         var count = WordCount().Match(app.PageStatus);
         var (shown, total) = (Number(count.Groups[1].Value), Number(count.Groups[2].Value));

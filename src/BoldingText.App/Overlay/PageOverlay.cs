@@ -65,6 +65,12 @@ internal sealed class PageOverlay : IDisposable
     private bool _pageIsFirst;
     private AutomationElement? _subscribed;
 
+    // Written on the worker, read anywhere.
+    private volatile string? _chosen;
+    private volatile RequestTimes _times = new();
+
+    private IReadOnlyList<string> _covering = [];
+    private PixelRect _caret;
     private PageContent? _content;
     private IReadOnlyList<PixelRect> _covered = [];
     private PixelRect? _windowBounds;
@@ -116,6 +122,32 @@ internal sealed class PageOverlay : IDisposable
     public LayoutReport? Report { get; private set; }
 
     public TimeSpan CaptureTime { get; private set; }
+
+    /// <summary>
+    /// How the last capture went, for finding problems: the chosen element, the times and what covers the text. Holds
+    /// no text and no titles.
+    /// </summary>
+    public string Diagnosis
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                FormattableString.Invariant($"last capture {CaptureTime.TotalMilliseconds:0} ms"),
+                "element: " + (_chosen ?? "none"),
+                "requests: " + _times,
+            };
+            if (Report is { } report)
+            {
+                parts.Insert(1, $"not emphasised: {(report.Shown == report.Total ? "none" : report)}");
+                parts.Add("first word not found: " + (report.FirstMissed ?? "none"));
+                parts.Add("text cursor: " + (_caret.IsEmpty ? "none" : _caret));
+                parts.Add("covering windows: " + (_covering.Count == 0 ? "none" : string.Join(" + ", _covering)));
+            }
+
+            return string.Join("; ", parts);
+        }
+    }
 
     public void Configure(EmphasisOptions options, FontWeight weight)
     {
@@ -333,6 +365,8 @@ internal sealed class PageOverlay : IDisposable
     {
         _content = capture.Content;
         _covered = capture.Covered;
+        _covering = capture.Covering;
+        _caret = capture.Caret;
         _nextMarkCheck = now + MarkInterval;
         PlanTextCheck(now, CaptureTime);
 
@@ -488,6 +522,8 @@ internal sealed class PageOverlay : IDisposable
     private PageCapture Capture(
         EmphasisOptions options, FontWeight weight, double overlayScale, bool acceptFields, bool forgetPage)
     {
+        var times = new RequestTimes();
+        _times = times;
         try
         {
             if (forgetPage)
@@ -497,8 +533,9 @@ internal sealed class PageOverlay : IDisposable
 
             if (_page is null)
             {
-                var search = PageFinder.Find(Window, acceptFields);
+                var search = times.Measure("search", () => PageFinder.Find(Window, acceptFields));
                 (_page, _pageIsFirst) = (search.Page, search.IsFirst);
+                _chosen = _page?.Description;
                 if (_page is null)
                 {
                     return new PageCapture(
@@ -506,6 +543,7 @@ internal sealed class PageOverlay : IDisposable
                 }
             }
 
+            _page.Times = times;
             var reading = Read(_page, withLooks: true);
             if (reading.Content is not { } content)
             {
@@ -513,8 +551,10 @@ internal sealed class PageOverlay : IDisposable
                     reading.Status == CaptureStatus.Refused ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
             }
 
-            var covered = FindCovered(content.State.Bounds);
-            var image = ScreenCapture.Take(FindTextArea(content));
+            var covering = Stacking.FindCovering(
+                NativeMethods.GetWindowsAbove(Window), _overlay.Handle, content.State.Bounds);
+            var caret = NativeMethods.GetCaret(Window);
+            var image = times.Measure("picture", () => ScreenCapture.Take(FindTextArea(content)));
 
             // If anything moved between reading and taking the picture, the two do not fit together.
             if (PageReader.ReadMarks(_page) is not { } marks || content.Marks.CompareTo(marks) != TargetChange.None)
@@ -523,10 +563,12 @@ internal sealed class PageOverlay : IDisposable
             }
 
             var renderer = new PageRenderer(weight);
-            var scene = PageLayout.Arrange(
-                content, image, covered, NativeMethods.GetScale(Window), options, renderer);
+            var covered = covering.Select(window => window.Bounds.Intersect(content.State.Bounds)).ToList();
+            var scene = times.Measure("matching", () => PageLayout.Arrange(
+                content, image, covered, caret, NativeMethods.GetScale(Window), options, renderer));
+            var drawing = times.Measure("drawing", () => renderer.Draw(scene, overlayScale));
             return new PageCapture(
-                PageOverlayStatus.Active, content, scene, renderer.Draw(scene, overlayScale), covered);
+                PageOverlayStatus.Active, content, scene, drawing, covered, [.. covering.Select(Describe)], caret);
         }
         catch (TimeoutException)
         {
@@ -540,6 +582,26 @@ internal sealed class PageOverlay : IDisposable
             _page = null;
             return new PageCapture(PageOverlayStatus.NoText);
         }
+        finally
+        {
+            // The checks that follow must not change the times of this capture.
+            if (_page is not null)
+            {
+                _page.Times = new RequestTimes();
+            }
+        }
+    }
+
+    /// <summary>Class, program and place of a window. Never its title: it can be private.</summary>
+    private static string Describe(StackedWindow window)
+    {
+        _ = NativeMethods.GetWindowThreadProcessId(window.Handle, out var id);
+        var name = Guard(() =>
+        {
+            using var process = Process.GetProcessById((int)id);
+            return process.ProcessName;
+        });
+        return $"{NativeMethods.GetClass(window.Handle)} of {name ?? "unknown"} at {window.Bounds}";
     }
 
     private PageResult Read(UiaPage page, bool withLooks)
@@ -605,9 +667,13 @@ internal sealed class PageOverlay : IDisposable
         PageContent? Content = null,
         PageScene? Scene = null,
         Drawing? Drawing = null,
-        IReadOnlyList<PixelRect>? CoveredAreas = null)
+        IReadOnlyList<PixelRect>? CoveredAreas = null,
+        IReadOnlyList<string>? CoveringWindows = null,
+        PixelRect Caret = default)
     {
         public IReadOnlyList<PixelRect> Covered => CoveredAreas ?? [];
+
+        public IReadOnlyList<string> Covering => CoveringWindows ?? [];
 
         public override string ToString() => $"{nameof(PageCapture)} ({Status})";
     }

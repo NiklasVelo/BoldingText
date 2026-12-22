@@ -69,16 +69,15 @@ public class StackingTests
     public void Covered_areas_come_from_visible_windows_other_than_the_overlay()
     {
         var page = new PixelRect(0, 0, 100, 100);
-        var covered = Stacking.FindCovered(
-            [
-                Window(Overlay, bounds: page),
-                Window(1, bounds: new PixelRect(50, 50, 200, 200)),
-                Window(2, visible: false, bounds: page),
-                Window(3, bounds: new PixelRect(500, 0, 10, 10)),
-            ],
-            Overlay,
-            page);
-        Assert.Equal([new PixelRect(50, 50, 50, 50)], covered);
+        StackedWindow[] above =
+        [
+            Window(Overlay, bounds: page),
+            Window(1, bounds: new PixelRect(50, 50, 200, 200)),
+            Window(2, visible: false, bounds: page),
+            Window(3, bounds: new PixelRect(500, 0, 10, 10)),
+        ];
+        Assert.Equal([new PixelRect(50, 50, 50, 50)], Stacking.FindCovered(above, Overlay, page));
+        Assert.Equal([above[1]], Stacking.FindCovering(above, Overlay, page));
     }
 
     [Fact]

@@ -38,14 +38,14 @@ These words keep their original look on purpose:
 - text in fonts that are not installed, which includes many web fonts,
 - words with emoji, and scripts without upper and lower case, such as Arabic, Hebrew, Chinese, Japanese, Korean or Thai,
 - numbers and addresses,
-- lines that share their row with a password field.
+- password fields, and in programs other than browsers also the line around them.
 
 Known problems:
 
 - The text selection and the cursor are hidden where they lie under a redrawn word.
 - If the visible text keeps changing, such as a running clock, the emphasis keeps disappearing for a moment.
 - After a window has moved, the original shows briefly before the emphasis comes back.
-- Very long web pages take longer to read, because the browser goes through the whole page.
+- On web pages, text that a page places outside of the element it belongs to can be missed.
 - Settings are not saved.
 
 ## Does it help?
@@ -59,8 +59,8 @@ medical or therapeutic product.
 - Everything happens on your computer. BoldingText has no network access, no account and no telemetry.
 - Text and pictures from the screen are held in memory only. They are not written to disk or to a log.
 - Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
-  on web pages it asks this for every input field. Unless the answer is a clear "no", the text of the field and of the
-  whole line around it is not read.
+  on web pages it asks this for every element in view. Unless the answer is a clear "no", the text of the element is not
+  read.
 
 ## Build and run
 

@@ -22,10 +22,13 @@ window and the scheduler.
    the keyboard focus, or the first in the window. Input fields count only if there is no document, so that a browser's
    address bar never wins over the page. Browsers prepare their pages only when a program first asks, so the search is
    repeated for a few seconds before a message appears.
-2. **Read** (`PageReader`, `UiaPage`). Asks for `IsPassword` first, then for all input fields inside the page with one
-   request. Lines that touch a field without a clear "no" are left out *before* their text is asked for. Per line, there
-   is one request for the place and one for the text. Fonts are asked for all lines at once and split up only where they
-   differ (`LookResolver`).
+2. **Read** (`PageReader`, `UiaPage`). Asks for `IsPassword` first, also for the fields inside the page. Text that touches
+   a field without a clear "no" is left out *before* it is asked for. Per line, there is one request for the place and
+   one for the text. Fonts are asked for all lines at once and split up only where they differ (`LookResolver`).
+   - **Browsers based on Chromium** are asked for the elements in view, level by level (`VisibleTextWalk`). Whatever lies
+     outside the view is not opened, and neither is anything that could be a password. Each text found is then split
+     into its lines.
+   - **Other programs** are asked for their visible text ranges and, with one request, for all fields.
 3. **Take a picture** (`ScreenCapture`). Copies the text area of the screen into memory while the overlay is empty. Areas
    of password fields are erased from the copy. If anything moved since the reading, everything is thrown away.
 4. **Match** (`PageLayout`, `FontMatcher`, `TextColors`). Looks for each word in the picture. It must begin and end where
@@ -83,6 +86,12 @@ every 75 ms while the overlay is on.
   other programs see above.
 - **The test window asks for one rectangle per word**, other programs for one per line: every request to another process
   takes time.
+- **Chromium is never asked for its visible text ranges** (`GetVisibleRanges`). For every line of the whole page it adds
+  up the text from the beginning to find the place of the line. This takes ten seconds for a page of 600 paragraphs, at
+  every call, and the browser stands still meanwhile. The start test measures it at the very end, to show whether this
+  is still so.
+- **The text cursor is left out of the picture** where the program tells its place. It is as high as the line and would
+  make the word behind it look too high.
 - **Text ranges of classic edit controls are never moved or expanded.** .NET answers for these controls itself, and that
   code brings the control to the front with every such request. `UiaPage` reads their visible text once and asks only for
   positions in it. The start test must keep to this too.
@@ -116,12 +125,16 @@ A second step reads the log and shows the result of each part, the cause of a fa
 on the page of the run, which needs no login (`LogReport`). It works from the log alone, so it also reports parts that
 crashed, ran out of time or never started.
 
+The app itself tells how its last capture went: the chosen element, the time per kind of request, the windows that cover
+the text (class, program and place, never the title) and the first word it did not find. This is the help text of its
+status line, so the start test can read it without a test mode.
+
 ## Known limits
 
 - See the README for what keeps its original look.
 - Selection and cursor are hidden where they lie under a redrawn word; a change of the selection alone is not noticed.
 - Two browser tabs with the same title and a page that does not say it is hidden are told apart only by the full check.
-- A browser goes through the whole page to list its visible lines. This is one request, but on very long pages a slow one.
+- On web pages, an element that lies outside its parent is missed if the parent is not in view.
 - That a password is not *read* is checked by the tests of the library. The start test can only show that the field stays
   as it is on screen.
 - Without automated test on Windows: monitors with different scaling, virtual desktops, windows that always stay on top,

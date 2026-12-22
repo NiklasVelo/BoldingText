@@ -33,15 +33,18 @@ public static class Stacking
         return false;
     }
 
+    /// <summary>The visible windows that cover a part of the page.</summary>
+    public static IReadOnlyList<StackedWindow> FindCovering(
+        IEnumerable<StackedWindow> aboveTarget, nint overlay, PixelRect page) =>
+    [
+        .. aboveTarget.Where(window =>
+            window.IsVisible && window.Handle != overlay && !window.Bounds.Intersect(page).IsEmpty),
+    ];
+
     /// <summary>The areas of the page that other windows cover.</summary>
     public static IReadOnlyList<PixelRect> FindCovered(
         IEnumerable<StackedWindow> aboveTarget, nint overlay, PixelRect page) =>
-    [
-        .. aboveTarget
-            .Where(window => window.IsVisible && window.Handle != overlay)
-            .Select(window => window.Bounds.Intersect(page))
-            .Where(area => !area.IsEmpty),
-    ];
+        [.. FindCovering(aboveTarget, overlay, page).Select(window => window.Bounds.Intersect(page))];
 
     /// <summary>
     /// Whether something that was covered can be seen now. Its words were left out and have to be added.

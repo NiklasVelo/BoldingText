@@ -18,11 +18,13 @@ public class PageLayoutTests
     private readonly Canvas _canvas = new(Page, White);
 
     private PageScene Arrange(
-        IReadOnlyList<TextRun> runs, IReadOnlyList<PixelRect>? covered = null, IReadOnlyList<PixelRect>? secret = null) =>
+        IReadOnlyList<TextRun> runs, IReadOnlyList<PixelRect>? covered = null, IReadOnlyList<PixelRect>? secret = null,
+        PixelRect caret = default) =>
         PageLayout.Arrange(
             new PageContent(new PageState(Page, []), runs, secret ?? [], new PageMarks(Page, [])),
             _canvas.ToImage(),
             covered ?? [],
+            caret,
             1,
             EmphasisOptions.Default,
             new BlockFont());
@@ -83,6 +85,23 @@ public class PageLayoutTests
 
         Assert.Equal(["The", "quick", "fox"], scene.Chunks.Select(chunk => chunk.Text));
         Assert.Equal(1, scene.Report[SkipReason.Place]);
+    }
+
+    [Fact]
+    public void Finds_the_word_behind_the_text_cursor()
+    {
+        // As high as the line and directly before the first letter.
+        var run = Draw("The quick brown fox");
+        var caret = new PixelRect(70, 50, 1, 22);
+        _canvas.Fill(caret, Black);
+
+        var without = Arrange([run]);
+        Assert.Equal(1, without.Report[SkipReason.Place]);
+        Assert.StartsWith("word 1 of the line at", without.Report.FirstMissed, StringComparison.Ordinal);
+
+        var with = Arrange([run], caret: caret);
+        Assert.Equal(4, with.Report.Shown);
+        Assert.Null(with.Report.FirstMissed);
     }
 
     [Fact]
@@ -177,6 +196,7 @@ public class PageLayoutTests
                 new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
                 _canvas.ToImage(),
                 [],
+                default,
                 1.5,
                 EmphasisOptions.Default,
                 new BlockFont());

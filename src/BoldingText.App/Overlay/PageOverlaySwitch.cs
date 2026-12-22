@@ -91,12 +91,10 @@ internal sealed class PageOverlaySwitch(nint ownWindow, Action toggleOwnWindow) 
     private void Report(PageOverlayStatus status)
     {
         Status = PageOverlayMessages.For(status);
-        Details = string.Empty;
+        Details = _overlay?.Diagnosis ?? string.Empty;
         if (_overlay?.Report is { } report && status is PageOverlayStatus.Active or PageOverlayStatus.NothingMatched)
         {
             Status += $" {report.Shown} of {report.Total} words.";
-            Details = FormattableString.Invariant(
-                $"{_overlay.CaptureTime.TotalMilliseconds:0} ms; not emphasised: {(report.Shown == report.Total ? "none" : report)}");
         }
 
         StatusChanged?.Invoke(this, EventArgs.Empty);

@@ -12,7 +12,9 @@ internal sealed class TargetProgram : IDisposable
 {
     private readonly Process _process;
     private readonly Log _log;
+    private AutomationElement? _text;
     private bool _factsLogged;
+    private bool _rangesMeasured;
 
     private TargetProgram(Process process, nint window, Log log) => (_process, Window, _log) = (process, window, log);
 
@@ -89,25 +91,47 @@ internal sealed class TargetProgram : IDisposable
         }
 
         Measure($"text element, found in {found} ms: {Describe(element)}");
+        _text = element;
         var pattern = (TextPattern)element.GetCurrentPattern(TextPattern.Pattern);
-        clock.Restart();
-        var ranges = pattern.GetVisibleRanges();
-        var listed = clock.ElapsedMilliseconds;
-        clock.Restart();
-        var rectangles = ranges.Select(range => range.GetBoundingRectangles()).ToList();
-        Measure(
-            $"{ranges.Length} visible ranges in {listed} ms, their {rectangles.Sum(list => list.Length)} rectangles in "
-            + $"{clock.ElapsedMilliseconds} ms");
-
-        // Neighbouring ranges mostly look the same; these are the first of each look.
-        var looks = new HashSet<string>();
-        for (var i = 0; i < Math.Min(ranges.Length, 40) && looks.Count < 6; i++)
+        if (element.Current.FrameworkId == "Chrome")
         {
-            var look = DescribeLook(ranges[i]);
-            if (looks.Add(look))
+            // Not through the visible ranges, see MeasureVisibleRanges.
+            foreach (var id in new[] { "plain", "serif", "dark" })
             {
-                Measure($"range {i}, first rectangle {(rectangles[i].Length > 0 ? rectangles[i][0] : "none")}: {look}");
+                if (Find(id) is { } part)
+                {
+                    clock.Restart();
+                    var range = pattern.RangeFromChild(part);
+                    var places = range.GetBoundingRectangles();
+                    var time = clock.ElapsedMilliseconds;
+                    Measure($"element \"{id}\", {places.Length} rectangles in {time} ms: {DescribeLook(range)}");
+                }
             }
+        }
+        else if (pattern.GetVisibleRanges() is [var first, ..])
+        {
+            Measure($"first visible range, {first.GetBoundingRectangles().Length} rectangles: {DescribeLook(first)}");
+        }
+    }
+
+    /// <summary>
+    /// Measures twice, once, how long the program takes to list its visible ranges. The app does not ask Chromium for
+    /// them, because the whole browser stands still meanwhile; the times show whether that is still true.
+    /// </summary>
+    public void MeasureVisibleRanges()
+    {
+        if (_rangesMeasured || _text is null)
+        {
+            return;
+        }
+
+        _rangesMeasured = true;
+        var pattern = (TextPattern)_text.GetCurrentPattern(TextPattern.Pattern);
+        for (var call = 1; call <= 2; call++)
+        {
+            var clock = Stopwatch.StartNew();
+            var count = pattern.GetVisibleRanges().Length;
+            Measure($"GetVisibleRanges, call {call}: {count} ranges in {clock.ElapsedMilliseconds} ms");
         }
     }
 

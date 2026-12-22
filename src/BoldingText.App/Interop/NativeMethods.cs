@@ -107,9 +107,30 @@ internal static class NativeMethods
     /// <summary>Whether the window is the desktop or the taskbar.</summary>
     public static bool IsShell(nint window)
     {
-        var name = new char[64];
-        var length = GetClassName(window, name, name.Length);
-        return new string(name, 0, length) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+        return GetClass(window) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
+    public static string GetClass(nint window)
+    {
+        var name = new char[256];
+        return new string(name, 0, GetClassName(window, name, name.Length));
+    }
+
+    /// <summary>The text cursor of the window's program on the screen; empty if it has none or draws it itself.</summary>
+    public static PixelRect GetCaret(nint window)
+    {
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        var corner = default(NativePoint);
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(window, out _), ref info)
+            || info.CaretWindow == 0
+            || !ClientToScreen(info.CaretWindow, ref corner))
+        {
+            return default;
+        }
+
+        var caret = info.Caret;
+        return new PixelRect(
+            corner.X + caret.Left, corner.Y + caret.Top, caret.Right - caret.Left, caret.Bottom - caret.Top);
     }
 
     /// <summary>The title of a window. Only to be compared, never to be shown or logged: it can be private.</summary>
@@ -195,6 +216,35 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     private static extern nint SetWindowLongPtr(nint window, int index, nint value);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClientToScreen(nint window, ref NativePoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size;
+        public uint Flags;
+        public nint Active;
+        public nint Focus;
+        public nint Capture;
+        public nint MenuOwner;
+        public nint MoveSize;
+        public nint CaretWindow;
+        public NativeRect Caret;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect

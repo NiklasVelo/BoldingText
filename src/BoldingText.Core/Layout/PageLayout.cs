@@ -96,6 +96,9 @@ public sealed class LayoutReport
 
     public int Shown { get; private set; }
 
+    /// <summary>Where the first word is that was not found on screen; null if there is none. Holds no text.</summary>
+    public string? FirstMissed { get; internal set; }
+
     public int Total => Shown + _skipped.Sum();
 
     /// <summary>Whether so much was not found on screen that the picture was probably taken too early.</summary>
@@ -143,10 +146,21 @@ public static class PageLayout
     /// <summary>Lines may be a little higher or longer than a program says.</summary>
     private const double SideMargin = 2;
 
+    /// <param name="content">The text and what is known about it.</param>
+    /// <param name="image">The screen without the overlay.</param>
+    /// <param name="coveredAreas">Areas covered by other windows.</param>
+    /// <param name="caret">
+    /// The blinking text cursor, or an empty rectangle. It is as high as the line and touches the word behind it, which
+    /// would look too high.
+    /// </param>
+    /// <param name="scale">Scale of the monitor the text is drawn for.</param>
+    /// <param name="options">How much to emphasise.</param>
+    /// <param name="measurer">Measures with the fonts of the overlay.</param>
     public static PageScene Arrange(
         PageContent content,
         ScreenImage image,
         IReadOnlyList<PixelRect> coveredAreas,
+        PixelRect caret,
         double scale,
         EmphasisOptions options,
         IPageMeasurer measurer)
@@ -189,7 +203,7 @@ public static class PageLayout
             }
             else
             {
-                var line = new LineMatcher(run, font, FindArea(content.Runs, i, font, image, measurer), image, measurer);
+                var line = new LineMatcher(run, font, FindArea(content.Runs, i, font, image, measurer), image, caret, measurer);
                 line.Place(chunks, content.State.Bounds, coveredAreas, placed, report);
             }
         }
@@ -226,10 +240,11 @@ public static class PageLayout
     private readonly record struct Found(int Left, int Right, int Top, int Bottom, double Baseline);
 
     private sealed class LineMatcher(
-        TextRun run, TextFont font, PixelArea area, ScreenImage image, IPageMeasurer measurer)
+        TextRun run, TextFont font, PixelArea area, ScreenImage image, PixelRect caret, IPageMeasurer measurer)
     {
         private static readonly IReadOnlyList<EmphasizedWord> Plain = [];
 
+        private readonly PixelArea _caret = PixelArea.Around(caret, image);
         private readonly double _space = measurer.Measure(" ", Plain, font).Advance;
         private Rgb _background;
         private Rgb _foreground;
@@ -276,6 +291,7 @@ public static class PageLayout
                 }
                 else if (found[i] is not { } place || Math.Abs(place.Baseline - baseline) > 1.5)
                 {
+                    report.FirstMissed ??= $"word {i + 1} of the line at {run.Bounds}";
                     report.Skip(SkipReason.Place, chunks[i].Words.Count);
                 }
                 else
@@ -412,7 +428,9 @@ public static class PageLayout
             return new Found(area.Left + start, area.Left + end, top, bottom, baseline);
         }
 
-        private bool IsInk(int x, int y) => image[x, y].DistanceTo(_background) >= _inkDistance;
+        private bool IsInk(int x, int y) =>
+            !(x >= _caret.Left && x < _caret.Right && y >= _caret.Top && y < _caret.Bottom)
+            && image[x, y].DistanceTo(_background) >= _inkDistance;
 
         private bool[] FindInkColumns()
         {

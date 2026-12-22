@@ -15,7 +15,10 @@ public interface IPageSource
     /// <summary>The part of the element that lies inside its window.</summary>
     PixelRect GetBounds();
 
-    /// <summary>All input fields inside the element, or null if they cannot be found out.</summary>
+    /// <summary>
+    /// The input fields whose text could be among the visible lines, or null if they cannot be found out. Called before
+    /// <see cref="GetVisibleLines"/>.
+    /// </summary>
     IReadOnlyList<IPageField>? GetFields();
 
     /// <summary>
