@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # The release workflow uses the same steps.
+  workflow_call:
 
 permissions:
   contents: read
@@ -36,6 +38,7 @@ jobs:
         run: dotnet test BoldingText.slnx --configuration Release --no-build
 
       - name: Publish self-contained x64 build
+        id: publish
         run: >
           dotnet publish src/BoldingText.App/BoldingText.App.csproj
           --configuration Release --runtime win-x64 --self-contained true
@@ -73,3 +76,14 @@ jobs:
           path: artifacts/start-test
           if-no-files-found: warn
           retention-days: 14
+
+      # See docs/reproducible-builds.md.
+      - name: Build again in another folder and compare
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        shell: bash
+        run: |
+          git worktree add --detach ../second-build HEAD
+          (cd ../second-build && dotnet publish src/BoldingText.App/BoldingText.App.csproj \
+            --configuration Release --runtime win-x64 --self-contained true --output publish/win-x64)
+          dotnet run --project tools/BoldingText.Pack --configuration Release --no-build -- \
+            compare publish/win-x64 ../second-build/publish/win-x64
