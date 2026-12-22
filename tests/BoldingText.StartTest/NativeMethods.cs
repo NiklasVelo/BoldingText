@@ -10,11 +10,13 @@ internal static class NativeMethods
     public const long WsExNoActivate = 0x08000000;
 
     private const int GwlExStyle = -20;
+    private const uint GwHwndPrevious = 3;
     private const uint GwOwner = 4;
     private const uint GaRoot = 2;
     private const int SmCxScreen = 0;
     private const int SmCyScreen = 1;
     private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
     private const uint SwpNoActivate = 0x0010;
     private const uint SrcCopy = 0x00CC0020;
     private const uint InputMouse = 0;
@@ -22,7 +24,14 @@ internal static class NativeMethods
     private const uint KeyUp = 0x0002;
     private const uint MouseLeftDown = 0x0002;
     private const uint MouseLeftUp = 0x0004;
+    private const uint MouseWheel = 0x0800;
+    private const uint WmNull = 0x0000;
+    private const uint WmClose = 0x0010;
+    private const uint SmtoAbortIfHung = 0x0002;
+    private const int SwMinimize = 6;
+    private const int SwRestore = 9;
     private static readonly nint Topmost = -1;
+    private static readonly nint NoTopmost = -2;
     private static readonly nint PerMonitorV2 = -4;
 
     private delegate bool EnumWindowsCallback(nint window, nint parameter);
@@ -44,6 +53,102 @@ internal static class NativeMethods
         {
             throw new Win32Exception();
         }
+    }
+
+    /// <summary>Puts the window above all others once, without keeping it there.</summary>
+    public static void Raise(nint window)
+    {
+        const uint flags = SwpNoSize | SwpNoMove | SwpNoActivate;
+        if (!SetWindowPos(window, Topmost, 0, 0, 0, 0, flags) || !SetWindowPos(window, NoTopmost, 0, 0, 0, 0, flags))
+        {
+            throw new Win32Exception();
+        }
+    }
+
+    public static void SetBounds(nint window, int x, int y, int width, int height)
+    {
+        const uint noOrder = 0x0004;
+        if (!SetWindowPos(window, 0, x, y, width, height, SwpNoActivate | noOrder))
+        {
+            throw new Win32Exception();
+        }
+    }
+
+    public static void Minimize(nint window) => ShowWindow(window, SwMinimize);
+
+    public static void Restore(nint window) => ShowWindow(window, SwRestore);
+
+    public static void Close(nint window) => PostMessage(window, WmClose, 0, 0);
+
+    /// <summary>The visible windows above the given one, starting directly above it.</summary>
+    public static List<nint> GetVisibleWindowsAbove(nint window)
+    {
+        var found = new List<nint>();
+        for (var above = GetWindow(window, GwHwndPrevious); above != 0 && found.Count < 500; above = GetWindow(above, GwHwndPrevious))
+        {
+            if (IsWindowVisible(above) && GetWindowRect(above, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
+            {
+                found.Add(above);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>All visible top-level windows of a process, or of all processes.</summary>
+    public static List<nint> GetVisibleWindows(int? process = null)
+    {
+        var found = new List<nint>();
+        EnumWindows(
+            (window, parameter) =>
+            {
+                _ = GetWindowThreadProcessId(window, out var owner);
+                if (IsWindowVisible(window) && (process is null || owner == process))
+                {
+                    found.Add(window);
+                }
+
+                return true;
+            },
+            0);
+        return found;
+    }
+
+    public static nint GetOwner(nint window) => GetWindow(window, GwOwner);
+
+    public static string GetClass(nint window)
+    {
+        var name = new char[256];
+        return new string(name, 0, GetClassName(window, name, name.Length));
+    }
+
+    public static string GetTitle(nint window)
+    {
+        var title = new char[512];
+        return new string(title, 0, GetWindowText(window, title, title.Length));
+    }
+
+    /// <summary>Whether the window handles messages within the given time.</summary>
+    public static bool Answers(nint window, int milliseconds) =>
+        SendMessageTimeout(window, WmNull, 0, 0, SmtoAbortIfHung, (uint)milliseconds, out _) != 0;
+
+    public static void MovePointer(int x, int y)
+    {
+        if (!SetCursorPos(x, y))
+        {
+            throw new Win32Exception();
+        }
+    }
+
+    /// <summary>Turns the mouse wheel towards the user, which scrolls down.</summary>
+    public static void ScrollDown(int x, int y, int steps)
+    {
+        MovePointer(x, y);
+        Send([new Input
+        {
+            Type = InputMouse,
+            Data = new InputData { Mouse = new MouseInput { Flags = MouseWheel, Data = unchecked((uint)(-120 * steps)) } },
+        }]);
     }
 
     /// <summary>The visible windows that belong to the given window.</summary>
@@ -76,11 +181,7 @@ internal static class NativeMethods
 
     public static void Click(int x, int y)
     {
-        if (!SetCursorPos(x, y))
-        {
-            throw new Win32Exception();
-        }
-
+        MovePointer(x, y);
         Send([Mouse(MouseLeftDown), Mouse(MouseLeftUp)]);
     }
 
@@ -190,6 +291,38 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindow(nint window);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out int process);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint window, int command);
+
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint SendMessageTimeout(
+        nint window, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint window, [Out] char[] name, int size);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint window, [Out] char[] text, int size);
 
     [DllImport("user32.dll")]
     private static extern nint WindowFromPoint(NativePoint point);

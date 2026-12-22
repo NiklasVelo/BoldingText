@@ -55,4 +55,17 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
 
         return sum / (3.0 * 255 * Width * Height);
     }
+
+    /// <summary>The colour of most pixels, as 0xRRGGBB.</summary>
+    public int MainColor()
+    {
+        var counts = new Dictionary<int, int>();
+        for (var i = 0; i < Pixels.Length; i += 4)
+        {
+            var color = (Pixels[i + 2] << 16) | (Pixels[i + 1] << 8) | Pixels[i];
+            counts[color] = counts.GetValueOrDefault(color) + 1;
+        }
+
+        return counts.MaxBy(entry => entry.Value).Key;
+    }
 }

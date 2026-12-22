@@ -1,0 +1,65 @@
+using System.IO;
+using System.Text;
+
+namespace BoldingText.StartTest;
+
+/// <summary>Writes the files that the other programs open. They need no network.</summary>
+internal static class TestPage
+{
+    private static readonly string[] Sentences =
+    [
+        "At five o'clock the harbour belongs to the gulls and the first boats come back.",
+        "Nobody hurries while the crates are passed from hand to hand and counted twice.",
+        "Zwischen Gleis sieben und der alten Halle liegt ein Garten, den kaum jemand kennt.",
+        "She does not need the notebook, but it is easier to think with a pencil.",
+        "Größere Pläne gibt es auch: Im Frühjahr soll ein Gewächshaus dazukommen.",
+        "The only sounds are ropes, water and a radio somewhere below deck.",
+    ];
+
+    public static string WriteTextFile(string folder)
+    {
+        var path = Path.Combine(folder, "harbour.txt");
+        File.WriteAllLines(path, Enumerable.Range(0, 400).Select(i => Sentences[i % Sentences.Length]), new UTF8Encoding(true));
+        return path;
+    }
+
+    public static string WriteWebPage(string folder)
+    {
+        string Paragraph(int first, int count) => string.Join(' ', Enumerable.Range(first, count).Select(i => Sentences[i % Sentences.Length]));
+        var rest = string.Concat(Enumerable.Range(0, 600).Select(i => $"<p>{Paragraph(i, 5)}</p>\n"));
+        var path = Path.Combine(folder, "harbour.html");
+        File.WriteAllText(path, $$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="utf-8">
+            <title>The harbour</title>
+            <style>
+              body { font: 16px/1.5 "Segoe UI", sans-serif; background: #ffffff; color: #1a1a1a; margin: 16px 24px; }
+              h1 { font-size: 24px; margin: 0 0 8px; }
+              p { margin: 0 0 10px; }
+              #serif { font-family: Georgia, serif; }
+              #dark { background: #202830; color: #e6e6e6; padding: 8px; }
+              #gradient { background: linear-gradient(90deg, #ffffff, #7fb0ff); padding: 8px; }
+              form { margin: 0 0 10px; }
+              input { font: inherit; width: 220px; }
+            </style>
+            </head>
+            <body>
+            <h1>The harbour before sunrise</h1>
+            <p id="plain">{{Paragraph(0, 4)}}</p>
+            <p id="serif">{{Paragraph(3, 3)}} A <a href="#end">link inside</a> and <em>some words</em> too.</p>
+            <p id="dark">{{Paragraph(1, 2)}}</p>
+            <p id="gradient">{{Paragraph(5, 1)}}</p>
+            <form>
+              <label for="user">User name</label> <input id="user" value="Jane Example">
+              <label for="secret">Password</label> <input id="secret" type="password" value="not to be read">
+            </form>
+            {{rest}}
+            <p id="end">The end.</p>
+            </body>
+            </html>
+            """);
+        return path;
+    }
+}

@@ -67,6 +67,39 @@ internal sealed class AppDriver : IDisposable
         }
     }
 
+    public nint Window => _window;
+
+    /// <summary>What the app says about other programs' windows.</summary>
+    public string PageStatus => Find("PageStatusText")?.Current.Name.Replace("Other programs: ", string.Empty, StringComparison.Ordinal) ?? string.Empty;
+
+    /// <summary>Numbers about the last capture.</summary>
+    public string PageDetails => Find("PageStatusText")?.Current.HelpText ?? string.Empty;
+
+    /// <summary>The overlay above another program's window, or 0. The one above the test window belongs to that.</summary>
+    public nint FindPageOverlay()
+    {
+        const long wanted = WsExLayered | WsExTransparent | WsExNoActivate;
+        var found = GetVisibleWindows(_process.Id).Where(window =>
+            window != _window
+            && GetOwner(window) != _window
+            && GetTitle(window).Length == 0
+            && (GetExtendedStyle(window) & wanted) == wanted).ToList();
+        return found.Count <= 1
+            ? found.FirstOrDefault()
+            : throw new StartTestException($"Expected one overlay window, found {found.Count}.");
+    }
+
+    public void WaitForPageStatus(string start, TimeSpan timeout) => WaitUntil(
+        $"the app says \"{start}\" about the window", timeout, () => PageStatus.StartsWith(start, StringComparison.Ordinal));
+
+    /// <summary>Makes the window the active one by a click on a place without function.</summary>
+    public void Activate()
+    {
+        var text = BoundsOf("StatusText");
+        Click(text.Left + 4, (text.Top + text.Bottom) / 2);
+        WaitUntil("the test window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == _window);
+    }
+
     public void WaitForStatus(string start, TimeSpan timeout) => WaitUntil(
         $"the window says \"{start}\"", timeout, () => HasStatus(start));
 
@@ -217,7 +250,7 @@ internal sealed class AppDriver : IDisposable
         _process.Dispose();
     }
 
-    private static void Save(Picture picture, string path)
+    public static void Save(Picture picture, string path)
     {
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(
@@ -252,7 +285,7 @@ internal sealed class AppDriver : IDisposable
             : new NativeRect((int)bounds.Left, (int)bounds.Top, (int)bounds.Right, (int)bounds.Bottom);
     }
 
-    private void WaitUntil(string what, TimeSpan timeout, Func<bool> condition)
+    public void WaitUntil(string what, TimeSpan timeout, Func<bool> condition)
     {
         var clock = Stopwatch.StartNew();
         while (true)

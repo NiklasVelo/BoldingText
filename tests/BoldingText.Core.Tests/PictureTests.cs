@@ -44,6 +44,14 @@ public class PictureTests
         Assert.Throws<ArgumentException>(() => picture.Crop(5, 0, 2, 2));
     }
 
+    [Fact]
+    public void Main_color_is_the_most_frequent_one()
+    {
+        var picture = Filled(4, 4, 32);
+        picture.Pixels[0] = 200;
+        Assert.Equal(0x202020, picture.MainColor());
+    }
+
     private static Picture Filled(int width, int height, byte value)
     {
         var pixels = new byte[width * height * 4];
