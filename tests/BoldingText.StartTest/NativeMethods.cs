@@ -237,7 +237,7 @@ internal static class NativeMethods
             _ = GdiFlush();
             var pixels = new byte[width * height * 4];
             Marshal.Copy(bits, pixels, 0, pixels.Length);
-            return new Picture(width, height, pixels);
+            return new Picture(width, height, pixels) { Left = area.Left, Top = area.Top };
         }
         finally
         {

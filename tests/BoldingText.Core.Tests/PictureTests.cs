@@ -45,6 +45,32 @@ public class PictureTests
     }
 
     [Fact]
+    public void Areas_on_the_screen_are_found_in_the_picture()
+    {
+        // The window of the start test: rectangle 30,30 to 930,670, picture without its frame, text next to the frame.
+        var picture = Filled(888, 628, 255) with { Left = 39, Top = 32 };
+        picture.Pixels[(((81 - 32) * 888) + (100 - 39)) * 4] = 7;
+
+        var text = picture.CropScreen(38, 81, 898, 615);
+        Assert.Equal((39, 81, 859, 534), (text.Left, text.Top, text.Width, text.Height));
+        Assert.Equal(7, text.Pixels[(100 - 39) * 4]);
+
+        // After moving, the same place in the window gives an equal picture.
+        var moved = picture with { Left = 99, Top = 72 };
+        Assert.Equal(0, moved.CropScreen(98, 121, 958, 655).DifferenceTo(text));
+    }
+
+    [Fact]
+    public void Areas_elsewhere_on_the_screen_are_an_error()
+    {
+        var picture = Filled(100, 50, 255) with { Left = 200, Top = 300 };
+        Assert.Equal((100, 50), (picture.CropScreen(196, 296, 304, 354).Width, picture.CropScreen(196, 296, 304, 354).Height));
+        Assert.Throws<ArgumentException>(() => picture.CropScreen(190, 300, 250, 340));
+        Assert.Throws<ArgumentException>(() => picture.CropScreen(0, 0, 100, 50));
+        Assert.Throws<ArgumentException>(() => picture.CropScreen(200, 300, 300, 360));
+    }
+
+    [Fact]
     public void Tells_where_pictures_differ()
     {
         var before = Filled(40, 30, 255);

@@ -60,8 +60,19 @@ internal sealed class TargetProgram : IDisposable
             log);
     }
 
-    public AutomationElement? Find(string automationId) => AutomationElement.FromHandle(Window).FindFirst(
-        TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));
+    /// <summary>
+    /// Finds an element of the test page. Uses the raw view: paragraphs are missing in the control view, which is the
+    /// default.
+    /// </summary>
+    public AutomationElement? Find(string automationId)
+    {
+        var request = new CacheRequest { TreeFilter = Automation.RawViewCondition };
+        using (request.Activate())
+        {
+            return AutomationElement.FromHandle(Window).FindFirst(
+                TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));
+        }
+    }
 
     /// <summary>
     /// Records how the program describes its window and its text, once. Holds no text. Uses only requests that change
@@ -98,7 +109,11 @@ internal sealed class TargetProgram : IDisposable
             // Not through the visible ranges, see MeasureVisibleRanges.
             foreach (var id in new[] { "plain", "serif", "dark" })
             {
-                if (Find(id) is { } part)
+                if (Find(id) is not { } part)
+                {
+                    Measure($"element \"{id}\" not found");
+                }
+                else
                 {
                     clock.Restart();
                     var range = pattern.RangeFromChild(part);

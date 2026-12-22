@@ -264,7 +264,7 @@ void TestEdge(PageTest test, TargetProgram edge) => test.Run(
         (Picture Without, Picture With) Both(string id)
         {
             var area = PageTest.ToRect(edge.Find(id), $"element \"{id}\"");
-            return (test.Part(without, area), test.Part(with, area));
+            return (PageTest.Part(without, area), PageTest.Part(with, area));
         }
 
         var serif = Both("serif");

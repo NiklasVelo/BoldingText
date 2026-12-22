@@ -52,8 +52,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         Step("place of the overlay", CheckOverlay);
 
         var text = find();
-        var frame = GetVisibleBounds(_window);
-        _text = new NativeRect(text.Left - frame.Left, text.Top - frame.Top, text.Right - frame.Left, text.Bottom - frame.Top);
+        _text = new NativeRect(
+            text.Left - without.Left, text.Top - without.Top, text.Right - without.Left, text.Bottom - without.Top);
         Picture? with = null;
         Step("bolder text", () => with = TakePicture(
             "2-with",
@@ -90,11 +90,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         app.WaitUntil("the overlay has gone with the window", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
     }
 
-    public Picture Part(Picture whole, NativeRect area)
-    {
-        var window = GetVisibleBounds(_window);
-        return whole.Crop(area.Left - window.Left, area.Top - window.Top, area.Right - area.Left, area.Bottom - area.Top);
-    }
+    public static Picture Part(Picture whole, NativeRect area) =>
+        whole.CropScreen(area.Left, area.Top, area.Right, area.Bottom);
 
     /// <summary>Stores what helps to find the cause. Each piece on its own: the app or the program may be gone.</summary>
     public void RecordFailure()
@@ -426,8 +423,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var without = TakePicture("10-scrolled-without");
 
         // The lower half: the page has text there in every position.
-        var height = bounds.Bottom - bounds.Top;
-        var area = new NativeRect(bounds.Left + 40, bounds.Top + (height / 2), bounds.Right - 60, bounds.Bottom - 50);
+        var area = new NativeRect(
+            with.Left + 40, with.Top + (with.Height / 2), with.Left + with.Width - 60, with.Top + with.Height - 50);
         CompareInk(Part(with, area), Part(without, area));
         if (!IsBolder(Part(with, area), Part(without, area)))
         {

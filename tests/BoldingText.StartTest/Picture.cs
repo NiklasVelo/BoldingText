@@ -6,6 +6,29 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
     /// <summary>Smaller differences in a colour channel do not count, such as rounding while drawing.</summary>
     private const int Tolerance = 40;
 
+    /// <summary>Place of the first column on the screen.</summary>
+    public int Left { get; init; }
+
+    /// <summary>Place of the first row on the screen.</summary>
+    public int Top { get; init; }
+
+    /// <summary>
+    /// Cuts out an area given by its place on the screen when the picture was taken. The outermost pixels of a window
+    /// belong to its frame and are not in the picture, so the area may reach out of it a little.
+    /// </summary>
+    public Picture CropScreen(int left, int top, int right, int bottom)
+    {
+        const int frame = 4;
+        if (left < Left - frame || top < Top - frame || right > Left + Width + frame || bottom > Top + Height + frame)
+        {
+            throw new ArgumentException(
+                $"The area {left},{top} to {right},{bottom} is not inside the picture {Left},{Top} to {Left + Width},{Top + Height}.");
+        }
+
+        var (x, y) = (Math.Max(left, Left), Math.Max(top, Top));
+        return Crop(x - Left, y - Top, Math.Min(right, Left + Width) - x, Math.Min(bottom, Top + Height) - y);
+    }
+
     public Picture Crop(int left, int top, int width, int height)
     {
         if (left < 0 || top < 0 || width <= 0 || height <= 0 || left + width > Width || top + height > Height)
@@ -19,7 +42,7 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
             Array.Copy(Pixels, (((top + row) * Width) + left) * 4, pixels, row * width * 4, width * 4);
         }
 
-        return new Picture(width, height, pixels);
+        return new Picture(width, height, pixels) { Left = Left + left, Top = Top + top };
     }
 
     /// <summary>Share of pixels that clearly differ, from 0 to 1.</summary>
