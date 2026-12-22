@@ -3,30 +3,50 @@
 BoldingText is a reading aid for Windows. It emphasises the first letters of each word, directly on top of the original
 text: **Th**is **i**s **wh**at **i**t **lo**oks **li**ke.
 
-> **Early prototype.** BoldingText only works on its own test window so far. It does not work on other programs yet, so
-> it is something to try out, not something for everyday use.
+> **Early prototype.** BoldingText can now emphasise text in other programs. It is made for Notepad and for web pages in
+> Microsoft Edge so far. Expect gaps: words that cannot be matched safely keep their original look.
 
 ## What it does today
 
-- Opens a test window with English and German sample text and covers it with a transparent overlay. The overlay redraws
-  each word with an emphasised beginning, in the place and width of the original word.
+- **Ctrl+Shift+F9** switches the emphasis on and off for the window in front. It works on one window at a time. If there
+  is no readable text, a short message says so.
+- Redraws each word with an emphasised beginning on a transparent overlay, in the place, width, font, size and colours of
+  the original. The other program is not changed.
+- Stays directly above the window and below everything that covers it. It follows when the window moves, hides when it is
+  minimised or closed, and hides briefly and redraws when you resize, scroll or edit.
 - Lets mouse clicks through and never takes the focus, so you can keep typing, clicking and scrolling.
-- Switches on and off with **Ctrl+Shift+F9**, whichever program is in front.
-- Lets you adjust how much of each word is emphasised (10 to 100 percent) and how bold it is.
-- Follows when the window moves, and hides briefly and redraws when you resize, scroll or edit.
+- Reads only the part in view, with a time limit, and stays usable if the other program is slow.
+- Opens a window with the settings (how much of each word is emphasised, and how bold) and a sample text to try them on.
 - Is built for monitors with different scaling (per-monitor DPI).
 
-The text and its position come from Windows UI Automation, the interface screen readers use. That is meant to be the
-basis for supporting other programs later.
+The text comes from Windows UI Automation, the interface screen readers use. Where exactly each word is, and in which
+colours, is checked in a picture of the screen that never leaves the memory.
 
-## What it does not do yet
+## What works and what does not
 
-- Work on other programs, or recognise text in images (OCR).
-- Find out the font and colours of the original; the test window supplies them.
-- Show the text selection and cursor where they lie under a redrawn word.
-- Save settings.
-- Emphasise scripts without upper and lower case, such as Arabic, Hebrew, Chinese, Japanese, Korean or Thai.
-  They stay unchanged. Numbers and addresses stay unchanged on purpose.
+| | |
+| --- | --- |
+| Notepad, Microsoft Edge with ordinary web pages | Made for these; the start test on Windows checks them |
+| Other browsers based on Chromium, other programs that share their text | May work; not tested |
+| Programs that share no text, programs that run as administrator | Does not work; a message says so |
+| Text in pictures and scanned documents (OCR) | Does not work |
+
+These words keep their original look on purpose:
+
+- text on pictures, gradients or changing colours, and very pale text,
+- text that is bold or underlined already, such as headings and most links,
+- text in fonts that are not installed, which includes many web fonts,
+- words with emoji, and scripts without upper and lower case, such as Arabic, Hebrew, Chinese, Japanese, Korean or Thai,
+- numbers and addresses,
+- lines that share their row with a password field.
+
+Known problems:
+
+- The text selection and the cursor are hidden where they lie under a redrawn word.
+- If the visible text keeps changing, such as a running clock, the emphasis keeps disappearing for a moment.
+- After a window has moved, the original shows briefly before the emphasis comes back.
+- Very long web pages take longer to read, because the browser goes through the whole page.
+- Settings are not saved.
 
 ## Does it help?
 
@@ -37,9 +57,10 @@ medical or therapeutic product.
 ## Privacy
 
 - Everything happens on your computer. BoldingText has no network access, no account and no telemetry.
-- Text from the screen is held in memory only. It is not written to disk or to a log.
-- Password fields are not read. Before reading any text, BoldingText asks Windows whether the element is a password
-  field. If it is, or if there is no clear answer, the text is not read.
+- Text and pictures from the screen are held in memory only. They are not written to disk or to a log.
+- Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
+  on web pages it asks this for every input field. Unless the answer is a clear "no", the text of the field and of the
+  whole line around it is not read.
 
 ## Build and run
 
@@ -59,8 +80,8 @@ dotnet publish src/BoldingText.App -c Release -r win-x64 --self-contained true -
 
 Keep all files of that folder together; the exe needs them.
 
-To check on Windows that this exe starts, switches the overlay and closes again (this uses the mouse and keyboard for
-a few seconds and stores pictures of the test window):
+To check on Windows that this exe works on its own window, on Notepad and on Edge (this uses the mouse and keyboard for a
+few minutes, so leave them alone, and stores pictures of these windows; it needs no network):
 
 ```
 dotnet run --project tests/BoldingText.StartTest -- publish/win-x64/BoldingText.exe artifacts/start-test

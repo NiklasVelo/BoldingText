@@ -2,7 +2,7 @@
 
 | Project | Contents | Runs on |
 | --- | --- | --- |
-| `BoldingText.Core` | Word rules, reading rules, layout, change tracking | Any system |
+| `BoldingText.Core` | Word rules, reading rules, finding words in a picture, layout, change tracking | Any system |
 | `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, test window | Windows |
 | `BoldingText.Core.Tests` | Tests for the library | Any system |
 | `BoldingText.StartTest` | Starts the built app and uses it from outside | Windows |
@@ -10,7 +10,48 @@
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
 The name shown to users is set once, as `Product` in `Directory.Build.props`.
 
-## From text to overlay
+There are two paths. The app's own **test window** has a known look and serves for trying out settings
+(`OverlayController`). Windows of **other programs** are handled by `PageOverlay`. Both share the word rules, the overlay
+window and the scheduler.
+
+## Other programs: from text to overlay
+
+`PageOverlaySwitch` gets the shortcut and starts or ends a `PageOverlay` for the window in front.
+
+1. **Find** (`PageFinder`, `TargetChooser`). Looks for a document whose text can be read with positions: the one around
+   the keyboard focus, or the first in the window. Input fields count only if there is no document, so that a browser's
+   address bar never wins over the page. Browsers prepare their pages only when a program first asks, so the search is
+   repeated for a few seconds before a message appears.
+2. **Read** (`PageReader`, `UiaPage`). Asks for `IsPassword` first, then for all input fields inside the page with one
+   request. Lines that touch a field without a clear "no" are left out *before* their text is asked for. Per line, there
+   is one request for the place and one for the text. Fonts are asked for all lines at once and split up only where they
+   differ (`LookResolver`).
+3. **Take a picture** (`ScreenCapture`). Copies the text area of the screen into memory while the overlay is empty. Areas
+   of password fields are erased from the copy. If anything moved since the reading, everything is thrown away.
+4. **Match** (`PageLayout`, `FontMatcher`, `TextColors`). Looks for each word in the picture. It must begin and end where
+   the font says, be as high as expected and have gaps on both sides. Background and text colour come from the pixels; a
+   reported colour is used only if the pixels agree. **Whatever does not fit keeps its original look.**
+5. **Draw** (`PageRenderer`). Fills the area of each word with its background colour and draws the word on top. This also
+   happens on the worker; the UI thread only shows the finished drawing.
+
+Matching in a picture replaces the four or more requests per word that the test window needs. It also proves that font,
+size and place are right, which programs report unreliably.
+
+## Other programs: staying in place
+
+- **Order.** The overlay has no owner. If it belonged to a window of another program, Windows would join the input of
+  both, and one hanging program would block the other. Instead, `Stacking` checks every 15 ms that no visible window lies
+  between the target and the overlay, and `PlaceAbove` corrects it.
+- **Moving, minimising, closing** are followed in the same step, moves also through window events.
+- **Scrolling and editing.** A quick check every 75 ms asks for the place of a few lines, without reading text. A full
+  check compares the visible text at least 600 ms apart. Both pause longer if the program is slow (`CheckPacing`), so
+  that checks take only a small share of its time. UI Automation events bring them forward.
+- **Another page in the same window** is noticed by the window title and by asking for the first page again.
+- **Uncovered text.** Words below another window are left out; when that window goes away, they are added.
+- **Time limits.** Reading stops after 2 s. If a single request does not return, the overlay disappears after 3 s. Each
+  `PageOverlay` has a thread of its own (`AutomationWorker`), so a hanging program holds up nothing else.
+
+## Test window: from text to overlay
 
 1. **Capture** (`TextCapture`, on a worker thread). Asks for `IsPassword` first and stops unless the answer is a clear
    "no". Then reads the visible lines, lets `WordEmphasizer` find the words, and asks for the rectangle of each word.
@@ -24,7 +65,7 @@ The name shown to users is set once, as `Product` in `Directory.Build.props`.
 `WordEmphasizer` returns positions and never changes the text. It works on user-perceived characters, so accents,
 umlauts and emoji are never split.
 
-## Staying in sync
+## Test window: staying in sync
 
 `RefreshScheduler` follows one rule: better the original for a moment than emphasised words in the wrong place.
 
@@ -38,28 +79,47 @@ every 75 ms while the overlay is on.
 ## Decisions
 
 - **UI Automation never runs on the UI thread.** A request to a window of the same thread would wait for itself.
-- **The overlay is owned by the target window.** Windows then keeps it directly above the target, below everything
-  that covers the target, and minimises both together. Other programs' windows will need their own solution.
-- **One rectangle per word** instead of measuring whole lines: slower, but the words stay in place even if the font
-  is not matched exactly.
+- **Above the test window, the overlay is owned by it.** Windows then keeps it in place and minimises both together. For
+  other programs see above.
+- **The test window asks for one rectangle per word**, other programs for one per line: every request to another process
+  takes time.
+- **Text ranges of classic edit controls are never moved or expanded.** .NET answers for these controls itself, and that
+  code brings the control to the front with every such request. `UiaPage` reads their visible text once and asks only for
+  positions in it. The start test must keep to this too.
 - **Types that carry screen text leave it out of `ToString()`**, and caught errors are not logged.
 - **The shortcut avoids Ctrl+Alt**, which equals AltGr on many keyboard layouts.
 
 ## Start test
 
 `BoldingText.StartTest` runs in the build workflow after publishing. It starts the published exe on the desktop of the
-runner and needs no test mode in the app: it finds the window through UI Automation, presses the real shortcut and
-clicks the real check box.
+runner and needs no test mode in the app: it presses the real shortcut and compares pictures of the screen. It has these
+parts, and all of them run even if one fails:
 
-It passes only if the window opens, the overlay lies on the text and lets clicks through, the picture changes when the
-overlay goes off and changes back when it comes on, the text is bolder with the overlay, and the app closes with exit
-code 0. Every step has a time limit, and so has the whole run. If the desktop allows no input or pictures, the test
-fails instead of skipping those checks. The pictures and the log are kept as the artifact `start-test`.
+- **Test window:** the overlay lies on the text and lets clicks through, and the text is bolder with it than without.
+- **Messages:** a window with only a password field and a window without text each lead to the right message.
+- **Notepad** and **Edge** with a local text file and a local web page, without network:
+  - at least 60 percent of the visible words are emphasised, and the text is bolder;
+  - the overlay takes no focus and lets clicks through;
+  - it follows moving and resizing, stays below a window that covers the text, hides when minimised, and fits again after
+    scrolling;
+  - the app answers while it waits for the program;
+  - the overlay goes away when the window closes, and the app goes on.
+- **Only in Edge:** a second font and light text on dark are emphasised; text on a gradient and the password field do not
+  change by a single pixel.
+- **Closing:** the app ends with exit code 0.
+
+Every step has a time limit, and so has the whole run. Nothing is skipped silently: if a program is missing, its part
+fails with a message that starts with `GAP`. Pictures, times and what the programs report about their text (never the text
+itself) are kept as the artifact `start-test`.
 
 ## Known limits
 
-- Selection and cursor are hidden where they lie under a redrawn word.
-- Words that wrap inside, and lines cut off at the edge, are not emphasised.
-- Reading takes several requests per word. Long pages in other programs will need fewer, larger requests.
-- The start test covers the overlay on the test window at one scale. Moving, scrolling, editing, the password field and
-  monitors with different scaling have no automated Windows test yet.
+- See the README for what keeps its original look.
+- Selection and cursor are hidden where they lie under a redrawn word; a change of the selection alone is not noticed.
+- Two browser tabs with the same title and a page that does not say it is hidden are told apart only by the full check.
+- A browser goes through the whole page to list its visible lines. This is one request, but on very long pages a slow one.
+- That a password is not *read* is checked by the tests of the library. The start test can only show that the field stays
+  as it is on screen.
+- Without automated test on Windows: monitors with different scaling, virtual desktops, windows that always stay on top,
+  editing while the overlay is on, switching browser tabs, dark mode in Notepad, the newer Notepad of Windows 11 if
+  the runner has the classic one, and the password field of the test window.
