@@ -9,15 +9,16 @@ using BoldingText.Core.Layout;
 namespace BoldingText.App.Overlay;
 
 /// <summary>
-/// The transparent window above the text. It belongs to the target window, so Windows keeps it directly above that
-/// window, below everything that covers it, and hides both together.
+/// The transparent window above the text. If it has an owner, Windows keeps it directly above that window, below
+/// everything that covers it, and hides both together. Above other programs it has none, and
+/// <see cref="PageOverlay"/> keeps it in place.
 /// </summary>
 internal sealed class OverlayWindow : Window
 {
     private readonly SceneView _view = new();
     private nint _handle;
 
-    public OverlayWindow(Window owner)
+    public OverlayWindow(Window? owner = null)
     {
         Owner = owner;
         Title = string.Empty;
@@ -35,6 +36,11 @@ internal sealed class OverlayWindow : Window
         Content = _view;
     }
 
+    public nint Handle => _handle;
+
+    /// <summary>Whether anything is drawn.</summary>
+    public bool IsDrawn => _view.IsDrawn;
+
     public double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
 
     /// <summary>Moves the window to a place given in physical pixels.</summary>
@@ -43,11 +49,19 @@ internal sealed class OverlayWindow : Window
     public void ShowScene(OverlayScene scene, WordRenderer renderer)
     {
         Place(scene.ScreenBounds);
-        _view.Set(scene, renderer);
+        _view.Set(context =>
+        {
+            foreach (var word in scene.Words)
+            {
+                renderer.Draw(context, word, scene.FontSize);
+            }
+        });
     }
 
+    public void ShowDrawing(Drawing drawing) => _view.Set(context => context.DrawDrawing(drawing));
+
     /// <summary>Makes the window fully transparent. It stays open, which avoids any effect on focus and order.</summary>
-    public void Clear() => _view.Set(null, null);
+    public void Clear() => _view.Set(null);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -77,8 +91,7 @@ internal sealed class OverlayWindow : Window
 
     private sealed class SceneView : FrameworkElement
     {
-        private OverlayScene? _scene;
-        private WordRenderer? _renderer;
+        private Action<DrawingContext>? _draw;
 
         public SceneView()
         {
@@ -90,29 +103,19 @@ internal sealed class OverlayWindow : Window
             RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
         }
 
-        public void Set(OverlayScene? scene, WordRenderer? renderer)
+        public bool IsDrawn => _draw is not null;
+
+        public void Set(Action<DrawingContext>? draw)
         {
-            if (scene is null && _scene is null)
+            if (draw is null && _draw is null)
             {
                 return;
             }
 
-            _scene = scene;
-            _renderer = renderer;
+            _draw = draw;
             InvalidateVisual();
         }
 
-        protected override void OnRender(DrawingContext drawingContext)
-        {
-            if (_scene is null || _renderer is null)
-            {
-                return;
-            }
-
-            foreach (var word in _scene.Words)
-            {
-                _renderer.Draw(drawingContext, word, _scene.FontSize);
-            }
-        }
+        protected override void OnRender(DrawingContext drawingContext) => _draw?.Invoke(drawingContext);
     }
 }

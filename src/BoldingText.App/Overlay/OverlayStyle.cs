@@ -4,8 +4,8 @@ using System.Windows.Media;
 namespace BoldingText.App.Overlay;
 
 /// <summary>
-/// Look of the original text, which the overlay has to match. In this prototype the test window supplies it;
-/// for other programs it has to be found out.
+/// Look of the original text, which the overlay has to match. The test window supplies it.
+/// For other programs, <see cref="BoldingText.Core.Layout.PageLayout"/> finds it out.
 /// </summary>
 internal sealed record OverlayStyle(
     FontFamily FontFamily,

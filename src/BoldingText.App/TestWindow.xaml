@@ -28,6 +28,7 @@
         <ComboBoxItem Content="Password field" />
       </ComboBox>
     </WrapPanel>
+    <TextBlock x:Name="PageStatusText" DockPanel.Dock="Bottom" Margin="0,4,0,0" TextWrapping="Wrap" />
     <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Margin="0,12,0,0" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Polite" />
     <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">

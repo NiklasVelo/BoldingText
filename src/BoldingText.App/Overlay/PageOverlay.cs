@@ -1,0 +1,614 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BoldingText.App.Automation;
+using BoldingText.App.Interop;
+using BoldingText.Core.Capture;
+using BoldingText.Core.Formatting;
+using BoldingText.Core.Geometry;
+using BoldingText.Core.Layout;
+using BoldingText.Core.Tracking;
+using UiAutomation = System.Windows.Automation.Automation;
+
+namespace BoldingText.App.Overlay;
+
+/// <summary>
+/// Emphasises the text in a window of another program until it is disposed or the window closes. Lives on the UI thread;
+/// everything that waits for the other program runs on a worker, one request at a time.
+/// </summary>
+internal sealed class PageOverlay : IDisposable
+{
+    private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(15);
+    private static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>Not every change raises an event. The quick check asks only whether something moved.</summary>
+    private static readonly TimeSpan MarkInterval = TimeSpan.FromMilliseconds(75);
+
+    /// <summary>The full check reads the visible text again.</summary>
+    private static readonly TimeSpan TextInterval = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>Longest time for reading, checked between requests.</summary>
+    private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(2);
+
+    /// <summary>After this time without an answer, the overlay disappears: nobody knows whether it still fits.</summary>
+    private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(3);
+
+    /// <summary>Browsers prepare their pages only when the first program asks, which takes a moment.</summary>
+    private static readonly TimeSpan SearchLimit = TimeSpan.FromSeconds(6);
+
+    /// <summary>Reading a window with too much text would keep its program busy if it was tried often.</summary>
+    private static readonly TimeSpan SlowRetryInterval = TimeSpan.FromSeconds(20);
+
+    private static readonly TimeSpan FieldDelay = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SearchInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>Windows that come back are animated; before that ends, their text is not where it belongs.</summary>
+    private static readonly TimeSpan AppearTime = TimeSpan.FromMilliseconds(400);
+
+    private readonly OverlayWindow _overlay = new();
+    private readonly AutomationWorker _worker = new();
+    private readonly WindowLocationWatcher _watcher;
+    private readonly DispatcherTimer _timer;
+    private readonly RefreshScheduler _scheduler = new(QuietPeriod);
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly CancellationTokenSource _closing = new();
+    private readonly uint _process;
+
+    private EmphasisOptions _options;
+    private FontWeight _weight;
+
+    // Used on the worker only.
+    private UiaPage? _page;
+    private bool _pageIsFirst;
+    private AutomationElement? _subscribed;
+
+    private PageContent? _content;
+    private IReadOnlyList<PixelRect> _covered = [];
+    private PixelRect? _windowBounds;
+    private PixelRect? _sceneBounds;
+    private string _title;
+    private bool _forgetPage;
+    private bool _wasActive;
+    private int _repeats;
+    private TimeSpan _nextMarkCheck;
+    private TimeSpan _nextTextCheck;
+    private TimeSpan _earliestTextCheck;
+    private TimeSpan _holdUntil;
+    private TimeSpan? _captureAt;
+    private TimeSpan _busySince;
+    private bool _busy;
+    private bool _disposed;
+
+    public PageOverlay(nint window, EmphasisOptions options, FontWeight weight)
+    {
+        Window = window;
+        _options = options;
+        _weight = weight;
+        _title = NativeMethods.GetTitle(window);
+        _ = NativeMethods.GetWindowThreadProcessId(window, out _process);
+        _windowBounds = NativeMethods.GetBounds(window);
+
+        _overlay.Show();
+        _overlay.DpiChanged += (_, _) => Notify(TargetChange.Invalidated);
+        NativeMethods.PlaceAbove(_overlay.Handle, window);
+
+        _watcher = new WindowLocationWatcher(window, FollowBounds);
+        _timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TickInterval };
+        _timer.Tick += OnTick;
+        _scheduler.Enable(_clock.Elapsed);
+        _timer.Start();
+    }
+
+    /// <summary>The status or the report has changed.</summary>
+    public event EventHandler? StatusChanged;
+
+    /// <summary>The overlay has given up or its window was closed; it has to be disposed.</summary>
+    public event EventHandler? Ended;
+
+    public nint Window { get; }
+
+    public PageOverlayStatus Status { get; private set; } = PageOverlayStatus.Searching;
+
+    /// <summary>What the last capture found. Holds no text.</summary>
+    public LayoutReport? Report { get; private set; }
+
+    public TimeSpan CaptureTime { get; private set; }
+
+    public void Configure(EmphasisOptions options, FontWeight weight)
+    {
+        (_options, _weight) = (options, weight);
+        Notify(TargetChange.Invalidated);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _timer.Stop();
+        _scheduler.Disable();
+        _closing.Cancel();
+        _watcher.Dispose();
+        _overlay.Close();
+        _ = _worker.RunAsync(() => Guard(Unsubscribe));
+        _worker.Dispose();
+    }
+
+    /// <summary>Runs a request; the default value if the program went away or did not answer properly.</summary>
+    private static T? Guard<T>(Func<T> request)
+    {
+        try
+        {
+            return request();
+        }
+#pragma warning disable CA1031 // Errors come from code of other programs and can be of any kind.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            // Deliberately not logged: messages could contain text from the screen.
+            return default;
+        }
+    }
+
+    private async void OnTick(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!IsWindowAlive())
+        {
+            End(PageOverlayStatus.WindowClosed);
+            return;
+        }
+
+        if (!FollowWindow())
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        if (_busy)
+        {
+            if (!_wasActive && now - _busySince > SearchLimit + AnswerLimit)
+            {
+                End(PageOverlayStatus.NotResponding);
+            }
+            else if (_wasActive && now - _busySince > AnswerLimit && Status != PageOverlayStatus.NotResponding)
+            {
+                Notify(TargetChange.Invalidated);
+                SetStatus(PageOverlayStatus.NotResponding);
+            }
+
+            return;
+        }
+
+        if (now < _holdUntil)
+        {
+            return;
+        }
+
+        if (now >= _captureAt)
+        {
+            _captureAt = null;
+            _scheduler.Notify(TargetChange.Moved, now);
+        }
+
+        _busy = true;
+        _busySince = now;
+        try
+        {
+            if (_scheduler.TryBegin(now, out var ticket))
+            {
+                await CaptureAsync(ticket);
+            }
+            else if (_content is not null && now >= _nextTextCheck)
+            {
+                await CheckTextAsync(_content);
+            }
+            else if (_content is not null && now >= _nextMarkCheck)
+            {
+                await CheckMarksAsync(_content);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The overlay was switched off.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private bool IsWindowAlive()
+    {
+        // The number of a closed window can be given to a new one.
+        _ = NativeMethods.GetWindowThreadProcessId(Window, out var process);
+        return NativeMethods.IsWindow(Window) && process == _process;
+    }
+
+    /// <summary>Keeps place, order and visibility like those of the window. False if there is nothing to see.</summary>
+    private bool FollowWindow()
+    {
+        if (!NativeMethods.IsShown(Window))
+        {
+            if (_overlay.IsVisible)
+            {
+                Notify(TargetChange.Invalidated);
+                _overlay.Hide();
+            }
+
+            return false;
+        }
+
+        if (!_overlay.IsVisible)
+        {
+            _overlay.Show();
+            _holdUntil = _clock.Elapsed + AppearTime;
+            Notify(TargetChange.Invalidated);
+        }
+
+        FollowBounds();
+        if (!Stacking.IsInPlace(NativeMethods.GetWindowsAbove(Window), _overlay.Handle))
+        {
+            NativeMethods.PlaceAbove(_overlay.Handle, Window);
+        }
+
+        return true;
+    }
+
+    private void FollowBounds()
+    {
+        var bounds = NativeMethods.GetBounds(Window);
+        if (_disposed || bounds is not { } after || !NativeMethods.IsShown(Window))
+        {
+            return;
+        }
+
+        if (_windowBounds is { } before)
+        {
+            var change = ChangeDetector.Compare(before, after);
+            if (change == TargetChange.Moved && _sceneBounds is { } scene)
+            {
+                MoveOverlay(scene.Offset(after.Left - before.Left, after.Top - before.Top));
+            }
+
+            Notify(change);
+        }
+
+        _windowBounds = bounds;
+    }
+
+    private async Task CaptureAsync(long ticket)
+    {
+        _repeats = _scheduler.IsContentValid ? _repeats : 0;
+        if (_overlay.IsDrawn)
+        {
+            // The picture of the screen must show the original.
+            _overlay.Clear();
+            await Task.Delay(QuietPeriod, _closing.Token);
+        }
+
+        if (Math.Abs(_overlay.Scale - NativeMethods.GetScale(Window)) > 0.01 && _windowBounds is { } bounds)
+        {
+            // Lets the overlay take on the scale of the window's monitor before anything is drawn for it.
+            _overlay.Place(bounds);
+        }
+
+        var (options, weight, scale) = (_options, _weight, _overlay.Scale);
+        var acceptFields = _wasActive || _clock.Elapsed > FieldDelay;
+        var forget = _forgetPage;
+        _forgetPage = false;
+        var started = _clock.Elapsed;
+        var result = await _worker.RunAsync(() => Capture(options, weight, scale, acceptFields, forget));
+        if (_disposed)
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        CaptureTime = now - started;
+        var succeeded = result.Status == PageOverlayStatus.Active;
+        var current = _scheduler.Complete(ticket, succeeded, retry: false, now);
+        if (current)
+        {
+            Show(result, now);
+            await SubscribeAsync();
+        }
+        else if (_scheduler.IsEnabled && !succeeded)
+        {
+            Fail(result.Status, now);
+        }
+    }
+
+    private void Show(PageCapture capture, TimeSpan now)
+    {
+        _content = capture.Content;
+        _covered = capture.Covered;
+        _nextMarkCheck = now + MarkInterval;
+        PlanTextCheck(now, CaptureTime);
+
+        MoveOverlay(capture.Scene!.Bounds);
+        _overlay.ShowDrawing(capture.Drawing!);
+
+        var isFirst = !_wasActive;
+        _wasActive = true;
+        Report = capture.Scene.Report;
+        if (Report.LooksUnfinished && _repeats < 2)
+        {
+            // Perhaps the window was still being drawn.
+            _repeats++;
+            _captureAt = now + TimeSpan.FromMilliseconds(700);
+        }
+
+        var status = Report.Shown > 0 ? PageOverlayStatus.Active : PageOverlayStatus.NothingMatched;
+        SetStatus(status);
+        if (isFirst && status == PageOverlayStatus.NothingMatched)
+        {
+            NoticeWindow.Show(PageOverlayMessages.For(status), _windowBounds);
+        }
+    }
+
+    private void Fail(PageOverlayStatus status, TimeSpan now)
+    {
+        _content = null;
+        _forgetPage |= status != PageOverlayStatus.KeepsChanging;
+        ClearOverlay();
+        if (!_wasActive && now > SearchLimit)
+        {
+            End(status);
+            return;
+        }
+
+        if (_wasActive && status != PageOverlayStatus.KeepsChanging)
+        {
+            SetStatus(status);
+            _captureAt = now + (status == PageOverlayStatus.TooSlow ? SlowRetryInterval : RetryInterval);
+        }
+        else
+        {
+            _captureAt = now + SearchInterval;
+        }
+    }
+
+    private async Task CheckMarksAsync(PageContent content)
+    {
+        var started = _clock.Elapsed;
+        var marks = await _worker.RunAsync(() => Guard(() => _page is null ? null : PageReader.ReadMarks(_page)));
+        if (_disposed || !ReferenceEquals(content, _content))
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        _nextMarkCheck = now + CheckPacing.RestAfter((now - started) / 4, MarkInterval);
+
+        var title = NativeMethods.GetTitle(Window);
+        if (marks is null || title != _title)
+        {
+            // Gone, a password field now, or another page: start again.
+            _title = title;
+            _forgetPage = true;
+            Notify(TargetChange.Invalidated);
+            return;
+        }
+
+        var change = content.Marks.CompareTo(marks);
+        if (change == TargetChange.Moved && _sceneBounds is not null)
+        {
+            MoveOverlay(marks.Bounds.Round());
+        }
+
+        if (change == TargetChange.None
+            && Stacking.IsUncovered(_covered, FindCovered(content.State.Bounds)))
+        {
+            // Captured again to add the words that were hidden before.
+            _covered = [];
+            change = TargetChange.Moved;
+        }
+
+        Notify(change);
+    }
+
+    private async Task CheckTextAsync(PageContent content)
+    {
+        var started = _clock.Elapsed;
+        var state = await _worker.RunAsync(() => Guard(() =>
+            _page is null || (_pageIsFirst && !PageFinder.IsStillInFront(Window, _page))
+                ? null
+                : Read(_page, withLooks: false).Content?.State));
+        if (_disposed || !ReferenceEquals(content, _content))
+        {
+            return;
+        }
+
+        PlanTextCheck(_clock.Elapsed, _clock.Elapsed - started);
+        _forgetPage |= state is null;
+        Notify(state is null ? TargetChange.Invalidated : content.State.CompareTo(state));
+    }
+
+    private void PlanTextCheck(TimeSpan now, TimeSpan duration)
+    {
+        _nextTextCheck = now + CheckPacing.RestAfter(duration, TextInterval);
+
+        // Events may bring the check forward, but not without limit: some pages report changes all the time.
+        _earliestTextCheck = now + CheckPacing.RestAfter(duration / 4, MarkInterval);
+    }
+
+    private void Notify(TargetChange change)
+    {
+        _scheduler.Notify(change, _clock.Elapsed);
+        if (change == TargetChange.Invalidated)
+        {
+            _content = null;
+        }
+
+        if (!_scheduler.IsContentValid)
+        {
+            ClearOverlay();
+        }
+    }
+
+    private void MoveOverlay(PixelRect bounds)
+    {
+        _sceneBounds = bounds;
+        _overlay.Place(bounds);
+    }
+
+    private void ClearOverlay()
+    {
+        _sceneBounds = null;
+        _overlay.Clear();
+    }
+
+    private IReadOnlyList<PixelRect> FindCovered(PixelRect area) =>
+        Stacking.FindCovered(NativeMethods.GetWindowsAbove(Window), _overlay.Handle, area);
+
+    private void SetStatus(PageOverlayStatus status)
+    {
+        Status = status;
+        StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void End(PageOverlayStatus status)
+    {
+        SetStatus(status);
+        Ended?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Everything below runs on the worker.
+    private PageCapture Capture(
+        EmphasisOptions options, FontWeight weight, double overlayScale, bool acceptFields, bool forgetPage)
+    {
+        try
+        {
+            if (forgetPage)
+            {
+                _page = null;
+            }
+
+            if (_page is null)
+            {
+                var search = PageFinder.Find(Window, acceptFields);
+                (_page, _pageIsFirst) = (search.Page, search.IsFirst);
+                if (_page is null)
+                {
+                    return new PageCapture(
+                        search.HasPasswordField ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
+                }
+            }
+
+            var reading = Read(_page, withLooks: true);
+            if (reading.Content is not { } content)
+            {
+                return new PageCapture(
+                    reading.Status == CaptureStatus.Refused ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
+            }
+
+            var covered = FindCovered(content.State.Bounds);
+            var image = ScreenCapture.Take(FindTextArea(content));
+
+            // If anything moved between reading and taking the picture, the two do not fit together.
+            if (PageReader.ReadMarks(_page) is not { } marks || content.Marks.CompareTo(marks) != TargetChange.None)
+            {
+                return new PageCapture(PageOverlayStatus.KeepsChanging);
+            }
+
+            var renderer = new PageRenderer(weight);
+            var scene = PageLayout.Arrange(
+                content, image, covered, NativeMethods.GetScale(Window), options, renderer);
+            return new PageCapture(
+                PageOverlayStatus.Active, content, scene, renderer.Draw(scene, overlayScale), covered);
+        }
+        catch (TimeoutException)
+        {
+            return new PageCapture(PageOverlayStatus.TooSlow);
+        }
+#pragma warning disable CA1031 // Errors come from code of other programs and can be of any kind.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            // Deliberately not logged: messages could contain text from the screen.
+            _page = null;
+            return new PageCapture(PageOverlayStatus.NoText);
+        }
+    }
+
+    private PageResult Read(UiaPage page, bool withLooks)
+    {
+        var budget = new ReadBudget(ReadLimit, () => _clock.Elapsed, _closing.Token);
+        page.Budget = budget;
+        return PageReader.Read(page, withLooks, budget);
+    }
+
+    private static PixelRect FindTextArea(PageContent content)
+    {
+        var bounds = content.State.Bounds;
+        var (left, top, right, bottom) = (double.MaxValue, double.MaxValue, double.MinValue, double.MinValue);
+        foreach (var run in content.Runs)
+        {
+            left = Math.Min(left, run.Bounds.Left - 4);
+            top = Math.Min(top, run.Bounds.Top);
+            right = Math.Max(right, run.Bounds.Right + 4);
+            bottom = Math.Max(bottom, run.Bounds.Bottom + (run.Bounds.Height / 2));
+        }
+
+        var area = new PixelRect(left, top, right - left, bottom - top).Intersect(bounds);
+        return area.IsEmpty ? bounds : area;
+    }
+
+    private async Task SubscribeAsync() => await _worker.RunAsync(() => Guard(() =>
+    {
+        if (_page is { } page && !ReferenceEquals(_subscribed, page.Element))
+        {
+            Unsubscribe();
+            _subscribed = page.Element;
+            UiAutomation.AddAutomationEventHandler(
+                TextPattern.TextChangedEvent, page.Element, TreeScope.Element, OnTextChanged);
+            UiAutomation.AddAutomationPropertyChangedEventHandler(
+                page.Element, TreeScope.Element, OnScrolled, ScrollPattern.VerticalScrollPercentProperty);
+        }
+
+        return true;
+    }));
+
+    private bool Unsubscribe()
+    {
+        if (_subscribed is { } element)
+        {
+            _subscribed = null;
+            UiAutomation.RemoveAutomationEventHandler(TextPattern.TextChangedEvent, element, OnTextChanged);
+            UiAutomation.RemoveAutomationPropertyChangedEventHandler(element, OnScrolled);
+        }
+
+        return true;
+    }
+
+    private void OnTextChanged(object sender, AutomationEventArgs e) => _overlay.Dispatcher.BeginInvoke(
+        DispatcherPriority.Send, () => _nextTextCheck = Min(_nextTextCheck, _earliestTextCheck));
+
+    private void OnScrolled(object sender, AutomationPropertyChangedEventArgs e) => _overlay.Dispatcher.BeginInvoke(
+        DispatcherPriority.Send, () => _nextMarkCheck = TimeSpan.Zero);
+
+    private static TimeSpan Min(TimeSpan first, TimeSpan second) => first < second ? first : second;
+
+    private sealed record PageCapture(
+        PageOverlayStatus Status,
+        PageContent? Content = null,
+        PageScene? Scene = null,
+        Drawing? Drawing = null,
+        IReadOnlyList<PixelRect>? CoveredAreas = null)
+    {
+        public IReadOnlyList<PixelRect> Covered => CoveredAreas ?? [];
+
+        public override string ToString() => $"{nameof(PageCapture)} ({Status})";
+    }
+}
