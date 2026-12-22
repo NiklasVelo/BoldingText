@@ -59,6 +59,12 @@ public interface IPageLine
     IReadOnlyList<PixelRect> GetRectangles();
 
     string GetText();
+
+    /// <summary>
+    /// Asks again for text and place of this line only. Null if that is not possible, or if the text may not be read
+    /// any more.
+    /// </summary>
+    PageLineState? ReadAgain();
 }
 
 /// <summary>What a program says about its text. Everything can be unknown and nothing is certain.</summary>

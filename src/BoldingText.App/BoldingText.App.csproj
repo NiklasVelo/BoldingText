@@ -3,6 +3,10 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- Only for the symbol in the notification area. Part of the same runtime, not a package. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Asks to set the DPI mode in code; the manifest does it for WPF and applies to the whole app. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AssemblyName>BoldingText</AssemblyName>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -10,6 +14,12 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Many of their names also exist in WPF. -->
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BoldingText.Core\BoldingText.Core.csproj" />

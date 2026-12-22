@@ -25,6 +25,12 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
     private TextPatternRange[] _marks = [];
     private IReadOnlyList<AutomationElement> _texts = [];
 
+    /// <summary>The input fields among <see cref="_texts"/>. They can turn into password fields.</summary>
+    private HashSet<AutomationElement> _textFields = [];
+
+    /// <summary>Whether lines can be read again without looking for password fields first.</summary>
+    private bool _hasNoFields;
+
     public AutomationElement Element { get; } = element;
 
     /// <summary>What was chosen and where it is now, for finding problems. Holds no text.</summary>
@@ -59,10 +65,13 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
         {
             var found = FindVisibleTexts();
             _texts = found.Texts;
+            _textFields = new HashSet<AutomationElement>(found.Fields, ReferenceEqualityComparer.Instance);
             return [.. found.Fields.Select(field => new Field(this, field))];
         }
 
-        return Times.Measure("fields", FindAllFields);
+        var fields = Times.Measure("fields", FindAllFields);
+        _hasNoFields = fields.Count == 0;
+        return fields;
     }
 
     private List<IPageField> FindAllFields()
@@ -107,7 +116,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             var rectangles = GetRectangles(range);
             if (rectangles.Count > 0 && IsOneLine(rectangles))
             {
-                lines.Add(new Line(range, rectangles, times: Times));
+                lines.Add(new Line(range, rectangles, times: Times) { CanReadAgain = _hasNoFields });
             }
             else if (rectangles.Count > 0)
             {
@@ -227,7 +236,8 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 
             // Always split: only lines in view have a rectangle, so a single one can also mean a long paragraph of which
             // a single line is in view.
-            lines.AddRange(Split(range, TextUnit.Line).Where(line => line.GetRectangles().Count > 0));
+            var field = _textFields.Contains(text) ? text : null;
+            lines.AddRange(Split(range, TextUnit.Line, field).Where(line => line.GetRectangles().Count > 0));
 
             if (lines.Count >= PageReader.MaximumLines)
             {
@@ -240,7 +250,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
     }
 
     /// <summary>Splits a range at the ends of the units inside it. Nothing outside the range is included.</summary>
-    private List<Line> Split(TextPatternRange whole, TextUnit unit)
+    private List<Line> Split(TextPatternRange whole, TextUnit unit, AutomationElement? field = null)
     {
         var pieces = new List<Line>();
         var rest = whole;
@@ -259,7 +269,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
                 piece = rest;
             }
 
-            pieces.Add(new Line(piece, GetRectangles(piece), times: Times));
+            pieces.Add(new Line(piece, GetRectangles(piece), times: Times) { CanReadAgain = _isChromium, Field = field });
             if (isLast)
             {
                 break;
@@ -326,7 +336,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             var rectangles = GetRectangles(current);
             if (rectangles.Count > 0)
             {
-                lines.Add(new Line(current, rectangles, times: Times));
+                lines.Add(new Line(current, rectangles, times: Times) { CanReadAgain = _hasNoFields });
             }
 
             if (line.Move(TextUnit.Line, 1) == 0
@@ -344,6 +354,25 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
         public TextPatternRange Range { get; } = range;
 
         public IReadOnlyList<PixelRect> GetRectangles() => rectangles;
+
+        public bool CanReadAgain { get; init; }
+
+        /// <summary>The input field the line is in, if any.</summary>
+        public AutomationElement? Field { get; init; }
+
+        public PageLineState? ReadAgain()
+        {
+            // A field can become a password field at any time, for example by "hide password".
+            if (!CanReadAgain
+                || (Field is not null
+                    && Field.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) is not false))
+            {
+                return null;
+            }
+
+            var places = Range.GetBoundingRectangles().Select(ToPixelRect).ToList();
+            return new PageLineState(Range.GetText(-1), LinePlace.Find(places));
+        }
 
         public string GetText() => text ?? times?.Measure("texts", () => Range.GetText(-1)) ?? Range.GetText(-1);
     }

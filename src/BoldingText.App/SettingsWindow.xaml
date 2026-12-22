@@ -1,0 +1,69 @@
+<Window x:Class="BoldingText.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:BoldingText.Core;assembly=BoldingText.Core"
+        Title="{x:Static core:ProductInfo.DisplayName}"
+        AutomationProperties.AutomationId="SettingsWindow"
+        Width="440" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="#F3F3F3" FontFamily="Segoe UI" FontSize="14">
+  <Grid Margin="20">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="90" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <CheckBox x:Name="EffectBox" Grid.ColumnSpan="2" Content="Emphasis on"
+              Checked="OnEffectChanged" Unchecked="OnEffectChanged" />
+    <TextBlock x:Name="EffectStatus" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,16" TextWrapping="Wrap"
+               Foreground="#505050" AutomationProperties.LiveSetting="Polite" />
+
+    <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="Length" />
+    <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,4">
+      <TextBlock DockPanel.Dock="Right" Width="48" VerticalAlignment="Center" TextAlignment="Right"
+                 Text="{Binding Value, ElementName=PercentSlider, StringFormat={}{0:0} %}" />
+      <Slider x:Name="PercentSlider" VerticalAlignment="Center" TickFrequency="5" IsSnapToTickEnabled="True"
+              SmallChange="5" LargeChange="10" AutomationProperties.Name="Length of the emphasis in percent"
+              ValueChanged="OnLookChanged" />
+    </DockPanel>
+
+    <TextBlock Grid.Row="3" VerticalAlignment="Center" Text="Weight" />
+    <ComboBox x:Name="WeightBox" Grid.Row="3" Grid.Column="1" Margin="0,4"
+              AutomationProperties.Name="Weight of the emphasis" SelectionChanged="OnLookChanged" />
+
+    <TextBlock Grid.Row="4" VerticalAlignment="Center" Text="Shortcut" />
+    <Grid Grid.Row="4" Grid.Column="1" Margin="0,4">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="90" />
+      </Grid.ColumnDefinitions>
+      <ComboBox x:Name="ModifiersBox" AutomationProperties.Name="Shortcut, keys to hold"
+                SelectionChanged="OnShortcutChanged" />
+      <TextBlock Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Text="+" />
+      <ComboBox x:Name="KeyBox" Grid.Column="2" AutomationProperties.Name="Shortcut, key"
+                SelectionChanged="OnShortcutChanged" />
+    </Grid>
+    <TextBlock x:Name="SettingsMessage" Grid.Row="5" Grid.ColumnSpan="2" Margin="0,6,0,0" TextWrapping="Wrap"
+               Foreground="#A02020" AutomationProperties.LiveSetting="Assertive" />
+
+    <Border Grid.Row="6" Grid.ColumnSpan="2" Margin="0,12,0,16" Padding="12" Background="White" BorderBrush="#D0D0D0"
+            BorderThickness="1">
+      <TextBlock x:Name="Preview" FontSize="16" TextWrapping="Wrap" Foreground="#1A1A1A" />
+    </Border>
+
+    <DockPanel Grid.Row="7" Grid.ColumnSpan="2" LastChildFill="False">
+      <Button x:Name="SampleButton" Padding="12,5" Content="Sample text…" Click="OnSampleClick" />
+      <Button x:Name="QuitButton" DockPanel.Dock="Right" Padding="12,5" Content="Quit" Click="OnQuitClick" />
+    </DockPanel>
+  </Grid>
+</Window>

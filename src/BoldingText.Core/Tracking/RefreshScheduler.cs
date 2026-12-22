@@ -9,7 +9,11 @@ namespace BoldingText.Core.Tracking;
 /// </remarks>
 public sealed class RefreshScheduler(TimeSpan quietPeriod)
 {
+    /// <summary>Longest time to wait for quiet, counted from the first change.</summary>
+    private static readonly TimeSpan MaximumDelay = TimeSpan.FromSeconds(1.5);
+
     private TimeSpan? _dueAt;
+    private TimeSpan? _hiddenSince;
     private long _version;
     private long? _running;
 
@@ -35,11 +39,18 @@ public sealed class RefreshScheduler(TimeSpan quietPeriod)
     {
         IsEnabled = false;
         IsContentValid = false;
+        _hiddenSince = null;
         _version++;
         _dueAt = null;
     }
 
-    public void Notify(TargetChange change, TimeSpan now)
+    /// <param name="change">What has changed.</param>
+    /// <param name="now">The current time.</param>
+    /// <param name="quietPeriod">
+    /// How long nothing must happen before the next capture, if not <see cref="QuietPeriod"/>. While somebody types, a
+    /// longer time keeps the emphasis from flashing between the letters.
+    /// </param>
+    public void Notify(TargetChange change, TimeSpan now, TimeSpan? quietPeriod = null)
     {
         if (!IsEnabled || change == TargetChange.None)
         {
@@ -49,10 +60,25 @@ public sealed class RefreshScheduler(TimeSpan quietPeriod)
         if (change == TargetChange.Invalidated)
         {
             IsContentValid = false;
+            _hiddenSince ??= now;
         }
 
         _version++;
-        _dueAt = now + QuietPeriod;
+        _dueAt = now + (quietPeriod ?? QuietPeriod);
+    }
+
+    /// <summary>
+    /// Waits longer because the content is still changing. Only while nothing is shown and no capture runs, and not
+    /// for ever: some windows never rest.
+    /// </summary>
+    public void Postpone(TimeSpan now, TimeSpan quietPeriod)
+    {
+        if (!IsContentValid && _hiddenSince is { } since && _dueAt is { } due)
+        {
+            var wanted = now + quietPeriod;
+            var latest = since + MaximumDelay;
+            _dueAt = wanted <= latest ? (wanted > due ? wanted : due) : (latest > due ? latest : due);
+        }
     }
 
     /// <summary>Returns true if a capture should start now. Only one runs at a time.</summary>
@@ -91,6 +117,7 @@ public sealed class RefreshScheduler(TimeSpan quietPeriod)
         }
 
         IsContentValid = succeeded;
+        _hiddenSince = succeeded ? null : _hiddenSince;
         if (retry)
         {
             _dueAt = now + QuietPeriod;

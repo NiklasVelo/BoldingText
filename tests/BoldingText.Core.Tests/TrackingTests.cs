@@ -165,6 +165,38 @@ public class RefreshSchedulerTests
     }
 
     [Fact]
+    public void Waits_longer_while_somebody_types_but_not_for_ever()
+    {
+        Show();
+        _scheduler.Notify(TargetChange.Invalidated, Ms(1000), Ms(300));
+        Assert.False(_scheduler.IsContentValid);
+        Assert.False(_scheduler.TryBegin(Ms(1200), out _));
+
+        _scheduler.Postpone(Ms(1200), Ms(300));
+        Assert.False(_scheduler.TryBegin(Ms(1450), out _));
+        Assert.True(_scheduler.TryBegin(Ms(1500), out var ticket));
+        Assert.True(_scheduler.Complete(ticket, succeeded: true, retry: false, Ms(1600)));
+
+        _scheduler.Notify(TargetChange.Invalidated, Ms(2000), Ms(300));
+        for (var now = 2100; now < 5000; now += 100)
+        {
+            _scheduler.Postpone(Ms(now), Ms(300));
+        }
+
+        Assert.False(_scheduler.TryBegin(Ms(3499), out _));
+        Assert.True(_scheduler.TryBegin(Ms(3500), out _));
+    }
+
+    [Fact]
+    public void Postponing_changes_nothing_while_the_content_is_shown()
+    {
+        Show();
+        _scheduler.Postpone(Ms(100), Ms(300));
+        Assert.True(_scheduler.IsContentValid);
+        Assert.False(_scheduler.TryBegin(Ms(1000), out _));
+    }
+
+    [Fact]
     public void Ignores_an_unknown_ticket()
     {
         Show();
@@ -177,4 +209,19 @@ public class ProductInfoTests
 {
     [Fact]
     public void Display_name_comes_from_the_build() => Assert.Equal("BoldingText", ProductInfo.DisplayName);
+}
+
+public class AttentionTests
+{
+    [Fact]
+    public void Is_calm_only_without_input_and_without_changes()
+    {
+        var second = TimeSpan.FromSeconds(1);
+        var attention = new Attention(second);
+        attention.Notice(5 * second);
+
+        Assert.False(attention.IsCalm(5.5 * second, sinceInput: 60 * second));
+        Assert.True(attention.IsCalm(6 * second, sinceInput: 60 * second));
+        Assert.False(attention.IsCalm(60 * second, sinceInput: 0.2 * second));
+    }
 }

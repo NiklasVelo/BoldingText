@@ -6,9 +6,9 @@ using System.Windows.Threading;
 using BoldingText.App.Automation;
 using BoldingText.App.Interop;
 using BoldingText.Core.Capture;
-using BoldingText.Core.Formatting;
 using BoldingText.Core.Geometry;
 using BoldingText.Core.Layout;
+using BoldingText.Core.Settings;
 using BoldingText.Core.Tracking;
 using UiAutomation = System.Windows.Automation.Automation;
 
@@ -26,8 +26,25 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>Not every change raises an event. The quick check asks only whether something moved.</summary>
     private static readonly TimeSpan MarkInterval = TimeSpan.FromMilliseconds(75);
 
-    /// <summary>The full check reads the visible text again.</summary>
+    /// <summary>The same while nobody uses the computer and nothing changes.</summary>
+    private static readonly TimeSpan CalmMarkInterval = TimeSpan.FromMilliseconds(400);
+
+    private static readonly TimeSpan CalmTickInterval = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan CalmAfter = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>The text check compares the emphasised lines with what stands there now.</summary>
     private static readonly TimeSpan TextInterval = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>
+    /// The full check also finds text that was added elsewhere. It is the only one for programs that cannot read single
+    /// lines again, and then takes the place of the text check.
+    /// </summary>
+    private static readonly TimeSpan FullInterval = TimeSpan.FromSeconds(3);
+
+    private static readonly TimeSpan CalmFullInterval = TimeSpan.FromSeconds(10);
+
+    /// <summary>After typing or loading, the emphasis returns when nothing has changed for this long.</summary>
+    private static readonly TimeSpan ContentQuietPeriod = TimeSpan.FromMilliseconds(300);
 
     /// <summary>Longest time for reading, checked between requests.</summary>
     private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(2);
@@ -51,14 +68,16 @@ internal sealed class PageOverlay : IDisposable
     private readonly OverlayWindow _overlay = new();
     private readonly AutomationWorker _worker = new();
     private readonly WindowLocationWatcher _watcher;
+    private readonly ContentEventWatcher _contentWatcher;
+    private readonly Attention _attention = new(CalmAfter);
     private readonly DispatcherTimer _timer;
     private readonly RefreshScheduler _scheduler = new(QuietPeriod);
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _closing = new();
     private readonly uint _process;
 
-    private EmphasisOptions _options;
-    private FontWeight _weight;
+    private readonly bool _isExplicit;
+    private AppSettings _settings;
 
     // Used on the worker only.
     private UiaPage? _page;
@@ -84,17 +103,28 @@ internal sealed class PageOverlay : IDisposable
     private TimeSpan _nextMarkCheck;
     private TimeSpan _nextTextCheck;
     private TimeSpan _earliestTextCheck;
+    private TimeSpan _nextFullCheck;
+    private TimeSpan _earliestFullCheck;
+    private TimeSpan? _lastContentEvent;
+    private bool _canCheckLines;
     private TimeSpan _holdUntil;
     private TimeSpan? _captureAt;
     private TimeSpan _busySince;
     private bool _busy;
+    private bool _wasCalm;
     private bool _disposed;
 
-    public PageOverlay(nint window, EmphasisOptions options, FontWeight weight)
+    /// <param name="window">The window of another program.</param>
+    /// <param name="settings">Length and weight of the emphasis.</param>
+    /// <param name="isExplicit">
+    /// Whether the user asked for exactly this window. Then the overlay gives up with a message if there is no text.
+    /// Otherwise it keeps looking quietly, because text can appear later.
+    /// </param>
+    public PageOverlay(nint window, AppSettings settings, bool isExplicit)
     {
         Window = window;
-        _options = options;
-        _weight = weight;
+        _settings = settings;
+        _isExplicit = isExplicit;
         _title = NativeMethods.GetTitle(window);
         _ = NativeMethods.GetWindowThreadProcessId(window, out _process);
         _windowBounds = NativeMethods.GetBounds(window);
@@ -104,6 +134,7 @@ internal sealed class PageOverlay : IDisposable
         NativeMethods.PlaceAbove(_overlay.Handle, window);
 
         _watcher = new WindowLocationWatcher(window, FollowBounds);
+        _contentWatcher = new ContentEventWatcher(_process, OnContentEvent);
         _timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TickInterval };
         _timer.Tick += OnTick;
         _scheduler.Enable(_clock.Elapsed);
@@ -157,9 +188,9 @@ internal sealed class PageOverlay : IDisposable
         }
     }
 
-    public void Configure(EmphasisOptions options, FontWeight weight)
+    public void Configure(AppSettings settings)
     {
-        (_options, _weight) = (options, weight);
+        _settings = settings;
         Notify(TargetChange.Invalidated);
     }
 
@@ -175,6 +206,7 @@ internal sealed class PageOverlay : IDisposable
         _scheduler.Disable();
         _closing.Cancel();
         _watcher.Dispose();
+        _contentWatcher.Dispose();
         _overlay.Close();
         _ = _worker.RunAsync(() => Guard(Unsubscribe));
         _worker.Dispose();
@@ -215,13 +247,21 @@ internal sealed class PageOverlay : IDisposable
         }
 
         var now = _clock.Elapsed;
+        var isCalm = _attention.IsCalm(now, NativeMethods.GetTimeSinceInput());
+        if (isCalm != _wasCalm)
+        {
+            _wasCalm = isCalm;
+            _timer.Interval = isCalm ? CalmTickInterval : TickInterval;
+            _nextMarkCheck = isCalm ? _nextMarkCheck : TimeSpan.Zero;
+        }
+
         if (_busy)
         {
-            if (!_wasActive && now - _busySince > SearchLimit + AnswerLimit)
+            if (!_wasActive && _isExplicit && now - _busySince > SearchLimit + AnswerLimit)
             {
                 End(PageOverlayStatus.NotResponding);
             }
-            else if (_wasActive && now - _busySince > AnswerLimit && Status != PageOverlayStatus.NotResponding)
+            else if ((_wasActive || !_isExplicit) && now - _busySince > AnswerLimit && Status != PageOverlayStatus.NotResponding)
             {
                 Notify(TargetChange.Invalidated);
                 SetStatus(PageOverlayStatus.NotResponding);
@@ -343,12 +383,12 @@ internal sealed class PageOverlay : IDisposable
             _overlay.Place(bounds);
         }
 
-        var (options, weight, scale) = (_options, _weight, _overlay.Scale);
+        var (settings, scale) = (_settings, _overlay.Scale);
         var acceptFields = _wasActive || _clock.Elapsed > FieldDelay;
         var forget = _forgetPage;
         _forgetPage = false;
         var started = _clock.Elapsed;
-        var result = await _worker.RunAsync(() => Capture(options, weight, scale, acceptFields, forget));
+        var result = await _worker.RunAsync(() => Capture(settings, scale, acceptFields, forget));
         if (_disposed)
         {
             return;
@@ -378,7 +418,10 @@ internal sealed class PageOverlay : IDisposable
         _leftOut = capture.Content!.LeftOut ?? [];
         _start = capture.Scene!.DescribeStart();
         _nextMarkCheck = now + MarkInterval;
+        _attention.Notice(now);
         PlanTextCheck(now, CaptureTime);
+        PlanFullCheck(now, CaptureTime);
+        _canCheckLines = true;
 
         MoveOverlay(capture.Scene!.Bounds);
         _overlay.ShowDrawing(capture.Drawing!);
@@ -395,9 +438,9 @@ internal sealed class PageOverlay : IDisposable
 
         var status = Report.Shown > 0 ? PageOverlayStatus.Active : PageOverlayStatus.NothingMatched;
         SetStatus(status);
-        if (isFirst && status == PageOverlayStatus.NothingMatched)
+        if (isFirst && _isExplicit && status == PageOverlayStatus.NothingMatched)
         {
-            NoticeWindow.Show(PageOverlayMessages.For(status), _windowBounds);
+            NoticeWindow.Show(PageOverlayMessages.For(status, _settings.Shortcut), _windowBounds);
         }
     }
 
@@ -406,16 +449,19 @@ internal sealed class PageOverlay : IDisposable
         _content = null;
         _forgetPage |= status != PageOverlayStatus.KeepsChanging;
         ClearOverlay();
-        if (!_wasActive && now > SearchLimit)
+        var isSearching = !_wasActive && now <= SearchLimit;
+        if (!_wasActive && !isSearching && _isExplicit)
         {
             End(status);
             return;
         }
 
-        if (_wasActive && status != PageOverlayStatus.KeepsChanging)
+        if (!isSearching && status != PageOverlayStatus.KeepsChanging)
         {
             SetStatus(status);
-            _captureAt = now + (status == PageOverlayStatus.TooSlow ? SlowRetryInterval : RetryInterval);
+            // In a program without text, every search goes through all of its elements.
+            _captureAt = now + CheckPacing.RestAfter(
+                CaptureTime, status == PageOverlayStatus.TooSlow ? SlowRetryInterval : RetryInterval);
         }
         else
         {
@@ -433,7 +479,7 @@ internal sealed class PageOverlay : IDisposable
         }
 
         var now = _clock.Elapsed;
-        _nextMarkCheck = now + CheckPacing.RestAfter((now - started) / 4, MarkInterval);
+        _nextMarkCheck = now + CheckPacing.RestAfter((now - started) / 4, _wasCalm ? CalmMarkInterval : MarkInterval);
 
         var title = NativeMethods.GetTitle(Window);
         if (marks is null || title != _title)
@@ -465,18 +511,30 @@ internal sealed class PageOverlay : IDisposable
     private async Task CheckTextAsync(PageContent content)
     {
         var started = _clock.Elapsed;
-        var state = await _worker.RunAsync(() => Guard(() =>
-            _page is null || (_pageIsFirst && !PageFinder.IsStillInFront(Window, _page))
-                ? null
-                : Read(_page, withLooks: false).Content?.State));
+        var isFull = !_canCheckLines || started >= _nextFullCheck;
+        var (change, isPossible) = await _worker.RunAsync(() => isFull ? (CompareAll(content), true) : CompareLines(content));
         if (_disposed || !ReferenceEquals(content, _content))
         {
             return;
         }
 
-        PlanTextCheck(_clock.Elapsed, _clock.Elapsed - started);
-        _forgetPage |= state is null;
-        Notify(state is null ? TargetChange.Invalidated : content.State.CompareTo(state));
+        var now = _clock.Elapsed;
+        PlanTextCheck(now, now - started);
+        if (isFull)
+        {
+            PlanFullCheck(now, now - started);
+        }
+
+        if (!isPossible)
+        {
+            // This program can only be read as a whole; do that at once.
+            _canCheckLines = false;
+            _nextTextCheck = now;
+            return;
+        }
+
+        _forgetPage |= change is null;
+        Notify(change ?? TargetChange.Invalidated, ContentQuietPeriod);
     }
 
     private void PlanTextCheck(TimeSpan now, TimeSpan duration)
@@ -487,9 +545,50 @@ internal sealed class PageOverlay : IDisposable
         _earliestTextCheck = now + CheckPacing.RestAfter(duration / 4, MarkInterval);
     }
 
-    private void Notify(TargetChange change)
+    private void PlanFullCheck(TimeSpan now, TimeSpan duration)
     {
-        _scheduler.Notify(change, _clock.Elapsed);
+        _nextFullCheck = now + CheckPacing.RestAfter(duration, _wasCalm ? CalmFullInterval : FullInterval);
+        _earliestFullCheck = now + CheckPacing.RestAfter(duration, TextInterval);
+    }
+
+    /// <summary>Something in the program has changed; perhaps the text.</summary>
+    private void OnContentEvent()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _lastContentEvent = _clock.Elapsed;
+        if (_content is null)
+        {
+            _scheduler.Postpone(_clock.Elapsed, ContentQuietPeriod);
+        }
+        else
+        {
+            _nextTextCheck = Min(_nextTextCheck, _earliestTextCheck);
+            _nextFullCheck = Min(_nextFullCheck, _earliestFullCheck);
+        }
+    }
+
+    /// <param name="change">What has changed.</param>
+    /// <param name="quietPeriod">
+    /// How long to wait for the next change. By default short, but longer if the content is changing.
+    /// </param>
+    private void Notify(TargetChange change, TimeSpan? quietPeriod = null)
+    {
+        var now = _clock.Elapsed;
+        if (change != TargetChange.None)
+        {
+            _attention.Notice(now);
+        }
+
+        if (now - _lastContentEvent < ContentQuietPeriod)
+        {
+            quietPeriod = ContentQuietPeriod;
+        }
+
+        _scheduler.Notify(change, now, quietPeriod);
         if (change == TargetChange.Invalidated)
         {
             _content = null;
@@ -530,7 +629,7 @@ internal sealed class PageOverlay : IDisposable
 
     // Everything below runs on the worker.
     private PageCapture Capture(
-        EmphasisOptions options, FontWeight weight, double overlayScale, bool acceptFields, bool forgetPage)
+        AppSettings settings, double overlayScale, bool acceptFields, bool forgetPage)
     {
         var times = new RequestTimes();
         _times = times;
@@ -573,10 +672,10 @@ internal sealed class PageOverlay : IDisposable
                 return new PageCapture(PageOverlayStatus.KeepsChanging);
             }
 
-            var renderer = new PageRenderer(weight);
+            var renderer = new PageRenderer(FontWeight.FromOpenTypeWeight(settings.Weight));
             var covered = covering.Select(window => window.Bounds.Intersect(content.State.Bounds)).ToList();
             var scene = times.Measure("matching", () => PageLayout.Arrange(
-                content, image, covered, caret, NativeMethods.GetScale(Window), options, renderer));
+                content, image, covered, caret, NativeMethods.GetScale(Window), settings.Emphasis, renderer));
             var drawing = times.Measure("drawing", () => renderer.Draw(scene, overlayScale));
             return new PageCapture(
                 PageOverlayStatus.Active, content, scene, drawing, covered, [.. covering.Select(Describe)], caret);
@@ -617,9 +716,34 @@ internal sealed class PageOverlay : IDisposable
 
     private PageResult Read(UiaPage page, bool withLooks)
     {
+        var budget = StartBudget(page);
+        return PageReader.Read(page, withLooks, budget);
+    }
+
+    private ReadBudget StartBudget(UiaPage page)
+    {
         var budget = new ReadBudget(ReadLimit, () => _clock.Elapsed, _closing.Token);
         page.Budget = budget;
-        return PageReader.Read(page, withLooks, budget);
+        return budget;
+    }
+
+    /// <summary>Reads all visible text again. Null if the page is gone.</summary>
+    private TargetChange? CompareAll(PageContent content) => Guard<TargetChange?>(() =>
+        _page is null || (_pageIsFirst && !PageFinder.IsStillInFront(Window, _page))
+            ? null
+            : Read(_page, withLooks: false).Content is { } now ? content.State.CompareTo(now.State) : null);
+
+    /// <summary>Compares only the lines read before. A line that cannot be asked any more has changed.</summary>
+    private (TargetChange? Change, bool IsPossible) CompareLines(PageContent content)
+    {
+        var isPossible = true;
+        var change = Guard<TargetChange?>(() =>
+        {
+            var result = _page is null ? null : PageReader.CheckLines(_page, content, StartBudget(_page));
+            isPossible = _page is null || result is not null;
+            return result;
+        });
+        return (change, isPossible);
     }
 
     private static PixelRect FindTextArea(PageContent content)
@@ -666,7 +790,7 @@ internal sealed class PageOverlay : IDisposable
     }
 
     private void OnTextChanged(object sender, AutomationEventArgs e) => _overlay.Dispatcher.BeginInvoke(
-        DispatcherPriority.Send, () => _nextTextCheck = Min(_nextTextCheck, _earliestTextCheck));
+        DispatcherPriority.Send, OnContentEvent);
 
     private void OnScrolled(object sender, AutomationPropertyChangedEventArgs e) => _overlay.Dispatcher.BeginInvoke(
         DispatcherPriority.Send, () => _nextMarkCheck = TimeSpan.Zero);

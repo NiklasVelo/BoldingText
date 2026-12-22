@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BoldingText.Core.Geometry;
+using BoldingText.Core.Targets;
 using BoldingText.Core.Tracking;
 
 namespace BoldingText.App.Interop;
@@ -13,7 +14,14 @@ internal static class NativeMethods
     public const int HtTransparent = -1;
     public const int MaNoActivate = 3;
 
+    public const uint EventSystemForeground = 0x0003;
+    public const uint EventObjectReorder = 0x8004;
     public const uint EventObjectLocationChange = 0x800B;
+    public const uint EventObjectNameChange = 0x800C;
+    public const uint EventObjectValueChange = 0x800E;
+    public const uint EventObjectContentScrolled = 0x8015;
+    public const int ObjectCaret = -8;
+    public const int ObjectCursor = -9;
 
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x00000020;
@@ -24,6 +32,7 @@ internal static class NativeMethods
     private const long WsExTopmost = 0x00000008;
 
     private const uint GwHwndPrevious = 3;
+    private const uint GaRootOwner = 3;
     private const int DwmwaCloaked = 14;
 
     private const uint SwpNoSize = 0x0001;
@@ -104,11 +113,30 @@ internal static class NativeMethods
         && !IsIconic(window)
         && !(DwmGetWindowAttribute(window, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0);
 
-    /// <summary>Whether the window is the desktop or the taskbar.</summary>
-    public static bool IsShell(nint window)
+    public static FrontWindow DescribeFront()
     {
-        return GetClass(window) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+        var window = GetForegroundWindow();
+        _ = GetWindowThreadProcessId(window, out var process);
+        return new FrontWindow(
+            window, GetAncestor(window, GaRootOwner), process == Environment.ProcessId, IsShell(window), IsShown(window));
     }
+
+    /// <summary>Time since the last input from keyboard, mouse or touch, in any program.</summary>
+    public static TimeSpan GetTimeSinceInput()
+    {
+        var info = new LastInputInfo { Size = Marshal.SizeOf<LastInputInfo>() };
+
+        // Both count milliseconds in 32 bits and start again at 0 after 49 days; the difference is right anyway.
+        return GetLastInputInfo(ref info)
+            ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time))
+            : TimeSpan.Zero;
+    }
+
+    /// <summary>Whether the window belongs to the desktop: the taskbar, the start menu, the task switcher.</summary>
+    public static bool IsShell(nint window) => GetClass(window) is
+        "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
+        or "TopLevelWindowForOverflowXamlIsland" or "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame"
+        or "ForegroundStaging" or "Windows.UI.Core.CoreWindow";
 
     public static string GetClass(nint window)
     {
@@ -216,6 +244,29 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     private static extern nint SetWindowLongPtr(nint window, int index, nint value);
+
+    /// <summary>Lets the instance that is already running bring its window to the front.</summary>
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AllowSetForegroundWindow(int process);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyIcon(nint icon);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint relation);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        public int Size;
+        public uint Time;
+    }
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

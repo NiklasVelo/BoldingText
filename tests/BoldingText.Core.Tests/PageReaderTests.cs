@@ -185,6 +185,38 @@ public class PageReaderTests
     }
 
     [Fact]
+    public void Looks_again_only_at_the_lines_it_has_read()
+    {
+        var page = new FakePage("one", "Password secret", "three");
+        page.Fields = [new FakeField(true, page.RectangleOf(1), Contains: false)];
+        var content = Read(page).Content!;
+        page.Calls.Clear();
+
+        Assert.Equal(TargetChange.None, PageReader.CheckLines(page, content, Plenty));
+        Assert.Equal(["IsPassword", "GetBounds", "ReadAgain 0", "ReadAgain 2"], page.Calls);
+
+        page.Bounds = page.Bounds.Offset(30, 5);
+        Assert.Equal(TargetChange.Moved, PageReader.CheckLines(page, content, Plenty));
+
+        page.Edited = 2;
+        Assert.Equal(TargetChange.Invalidated, PageReader.CheckLines(page, content, Plenty));
+    }
+
+    [Fact]
+    public void Looking_again_stops_at_a_password_and_can_be_impossible()
+    {
+        var page = new FakePage("one");
+        var content = Read(page).Content!;
+        page.Password = null;
+        page.Calls.Clear();
+        Assert.Equal(TargetChange.Invalidated, PageReader.CheckLines(page, content, Plenty));
+        Assert.Equal(["IsPassword"], page.Calls);
+
+        var simple = new FakePage("one") { CanReadAgain = false };
+        Assert.Null(PageReader.CheckLines(simple, Read(simple).Content!, Plenty));
+    }
+
+    [Fact]
     public void Descriptions_do_not_contain_screen_text()
     {
         var result = Read(new FakePage("confidential"));
@@ -209,7 +241,7 @@ public class PageReaderTests
     {
         private static readonly ReportedLook Look = new("Font", 12, 400, false, false, default);
 
-        public bool? Password { get; init; } = false;
+        public bool? Password { get; set; } = false;
 
         public PixelRect Bounds { get; set; } = new(100, 100, 600, 1000);
 
@@ -221,6 +253,10 @@ public class PageReaderTests
 
         /// <summary>The line that comes with a rectangle one pixel wide.</summary>
         public int Remnant { get; init; } = -1;
+
+        public bool CanReadAgain { get; init; } = true;
+
+        public int Edited { get; set; } = -1;
 
         public Action? AfterCall { get; init; }
 
@@ -266,6 +302,10 @@ public class PageReaderTests
             public IReadOnlyList<PixelRect> GetRectangles() => Page.Log("GetRectangles", new[] { Page.RectangleOf(Index) });
 
             public string GetText() => Page.Log($"GetText {Index}", Text);
+
+            public PageLineState? ReadAgain() => Page.CanReadAgain
+                ? Page.Log($"ReadAgain {Index}", new PageLineState(Page.Edited == Index ? "changed" : Text, Page.RectangleOf(Index)))
+                : null;
         }
     }
 }

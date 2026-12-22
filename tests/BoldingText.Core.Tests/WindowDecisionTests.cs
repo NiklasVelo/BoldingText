@@ -48,6 +48,33 @@ public class ToggleDecisionTests
         Assert.Equal(expected, ToggleDecision.Decide(active, isShell, own: 1, current));
 }
 
+public class FollowDecisionTests
+{
+    private static readonly FrontWindow Other = new(7, 7, IsOwn: false, IsShell: false, IsShown: true);
+
+    [Fact]
+    public void Follows_to_another_program()
+    {
+        Assert.True(FollowDecision.ShouldMoveTo(true, Other, current: 0));
+        Assert.True(FollowDecision.ShouldMoveTo(true, Other, current: 8));
+    }
+
+    [Fact]
+    public void Stays_where_it_is_if_there_is_no_reason_to_move()
+    {
+        Assert.False(FollowDecision.ShouldMoveTo(false, Other, current: 8));
+        Assert.False(FollowDecision.ShouldMoveTo(true, Other, current: 7));
+        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsOwn = true }, current: 8));
+        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsShell = true }, current: 8));
+        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsShown = false }, current: 8));
+        Assert.False(FollowDecision.ShouldMoveTo(true, default, current: 8));
+    }
+
+    [Fact]
+    public void Stays_while_a_dialog_of_the_window_is_in_front() =>
+        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { RootOwner = 8 }, current: 8));
+}
+
 public class StackingTests
 {
     private const int Overlay = 99;

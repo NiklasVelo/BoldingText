@@ -1,4 +1,5 @@
 using BoldingText.Core.Geometry;
+using BoldingText.Core.Tracking;
 
 namespace BoldingText.Core.Capture;
 
@@ -81,7 +82,44 @@ public static class PageReader
         budget.Check();
         var marks = new PageMarks(bounds, page.GetMarks());
         return new PageResult(
-            CaptureStatus.Success, new PageContent(new PageState(bounds, states), runs, secretAreas, marks, leftOut));
+            CaptureStatus.Success, new PageContent(
+                new PageState(bounds, states), runs, secretAreas, marks, [.. kept.Select(entry => entry.Line)], leftOut));
+    }
+
+    /// <summary>
+    /// Compares only the lines that were read before. Much cheaper than reading everything, and enough to notice that
+    /// emphasised words are out of date. Text that was added elsewhere is found by <see cref="Read"/>.
+    /// </summary>
+    /// <returns>Null if the program cannot do that; only <see cref="Read"/> helps then.</returns>
+    public static TargetChange? CheckLines(IPageSource page, PageContent content, ReadBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(budget);
+        if (page.IsPassword != false)
+        {
+            return TargetChange.Invalidated;
+        }
+
+        if (content.Lines is not { Count: > 0 } lines)
+        {
+            return null;
+        }
+
+        var bounds = page.GetBounds();
+        var states = new List<PageLineState>(lines.Count);
+        foreach (var line in lines)
+        {
+            budget.Check();
+            if (line.ReadAgain() is not { } state)
+            {
+                return null;
+            }
+
+            states.Add(state);
+        }
+
+        return content.State.CompareTo(new PageState(bounds, states));
     }
 
     /// <summary>A quick look at whether something moved; null if the page must not be read (any more).</summary>
