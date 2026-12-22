@@ -57,7 +57,21 @@ try
     // A cold start of the self-contained app can take a while. Without the window, there is nothing else to test.
     app.WaitForWindow(TimeSpan.FromSeconds(40));
 
-    Part("test window", () => TestOwnWindow(app), app.RecordFailure);
+    Part(
+        "test window",
+        () =>
+        {
+            try
+            {
+                TestOwnWindow(app);
+            }
+            finally
+            {
+                // All other parts work with windows in the same place. They could not get above this one.
+                app.ReleaseFromFront();
+            }
+        },
+        app.RecordFailure);
     Part("messages", () => TestMessages(app), app.RecordFailure);
     TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), log), TestNotepad);
     TestProgram(app, "edge", () => TargetProgram.StartEdge(TestPage.WriteWebPage(work), Path.Combine(work, "profile"), log), TestEdge);

@@ -67,6 +67,9 @@ internal sealed class AppDriver : IDisposable
         }
     }
 
+    /// <summary>Lets other windows cover the window again.</summary>
+    public void ReleaseFromFront() => NativeMethods.ReleaseFromFront(_window);
+
     public nint Window => _window;
 
     /// <summary>What the app says about other programs' windows.</summary>

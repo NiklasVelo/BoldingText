@@ -55,6 +55,15 @@ internal static class NativeMethods
         }
     }
 
+    /// <summary>Lets other windows cover the window again after <see cref="MoveToFront"/>.</summary>
+    public static void ReleaseFromFront(nint window)
+    {
+        if (!SetWindowPos(window, NoTopmost, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate))
+        {
+            throw new Win32Exception();
+        }
+    }
+
     /// <summary>Puts the window above all others once, without keeping it there.</summary>
     public static void Raise(nint window)
     {
