@@ -22,6 +22,9 @@ Issues are public. Please leave out private text, also in screenshots. For secur
 4. Run `dotnet test BoldingText.slnx`. Warnings count as errors.
 5. Open a pull request that says what changes for the user.
 
+A push to a branch named like `aris/release-probe` starts a trial run of the release. It never publishes anything.
+Releases themselves start only by hand; see the [checklist](docs/release-checklist.md).
+
 Commits are public, including the mail address in them. GitHub offers a `noreply` address if you want to keep yours
 private.
 

@@ -2,9 +2,15 @@ name: Build
 
 on:
   push:
+    # On these branches, the trial run of the release calls this workflow already.
+    branches-ignore:
+      - 'aris/*release-probe*'
+    # Without this line, the filter above would also leave out all tags.
+    tags:
+      - '**'
   pull_request:
   workflow_dispatch:
-  # The release workflow uses the same steps.
+  # The release workflow and its trial run use the same steps.
   workflow_call:
 
 permissions:
@@ -87,5 +93,11 @@ jobs:
           git worktree add --detach ../second-build HEAD
           (cd ../second-build && dotnet publish src/BoldingText.App/BoldingText.App.csproj \
             --configuration Release --runtime win-x64 --self-contained true --output publish/win-x64)
-          dotnet run --project tools/BoldingText.Pack --configuration Release --no-build -- \
-            compare publish/win-x64 ../second-build/publish/win-x64
+          if result=$(dotnet run --project tools/BoldingText.Pack --configuration Release --no-build -- \
+            compare publish/win-x64 ../second-build/publish/win-x64 2>&1); then
+            echo "::notice title=Second build::$result"
+          else
+            echo "$result"
+            echo "::error title=Second build::$(head -n 20 <<< "$result" | tr -d '\r' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi

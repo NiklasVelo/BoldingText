@@ -18,6 +18,10 @@ The release workflow only prepares. It never publishes: a person does that in th
 
 ## 2. Trial run
 
+To try out a change to the release workflow itself, push it to a branch named like `aris/release-probe`. This runs
+everything except the draft, with read access only, and shows version, sizes and SHA-256 on the page of the run. It does
+not replace the steps here.
+
 - [ ] Start the workflow **Release** by hand on `main`, with **draft** switched off.
 - [ ] It is green, and the start test shows no `GAP`. If it shows `NOT RUN` for the text recognition, the runner had no language
       pack. Then nothing has tested it yet, and part 3 is the only test.

@@ -1,0 +1,18 @@
+# A trial run of the release workflow for branches made for it. It cannot create a release, a draft or a tag: the job that
+# does so is only in release.yml, which starts by hand alone, and everything here may only read.
+name: Release trial run
+
+on:
+  push:
+    branches:
+      - 'aris/*release-probe*'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Trial
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-prepare.yml
