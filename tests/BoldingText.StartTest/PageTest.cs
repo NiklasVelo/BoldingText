@@ -529,7 +529,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CheckOverlay();
 
         static Picture Cut(Picture whole, NativeRect area) =>
-            whole.Crop(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top);
+            whole.CropWindow(area.Left, area.Top, area.Right, area.Bottom);
     }
 
     private void CheckMinimize(Picture with)

@@ -48,11 +48,19 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         return Crop(x - Left, y - Top, Math.Min(right, Left + Width) - x, Math.Min(bottom, Top + Height) - y);
     }
 
+    /// <summary>
+    /// Cuts out an area given by its distance from the corner of the picture. Like <see cref="CropScreen"/>, it allows for
+    /// the frame: text that begins right at the edge of a window lies a pixel outside of its picture.
+    /// </summary>
+    public Picture CropWindow(int left, int top, int right, int bottom) =>
+        CropScreen(Left + left, Top + top, Left + right, Top + bottom);
+
     public Picture Crop(int left, int top, int width, int height)
     {
         if (left < 0 || top < 0 || width <= 0 || height <= 0 || left + width > Width || top + height > Height)
         {
-            throw new ArgumentException("The area is not inside the picture.");
+            throw new ArgumentException(
+                $"The area {left},{top} with {width} x {height} pixels is not inside the picture with {Width} x {Height}.");
         }
 
         var pixels = new byte[width * height * 4];
