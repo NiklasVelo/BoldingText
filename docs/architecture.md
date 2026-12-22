@@ -9,6 +9,8 @@
 | `BoldingText.Pack` | Makes the ZIP for a release and compares two builds | Any system |
 
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
+Text recognition, the selected area and partly covered lines have a page of their own:
+[text-recognition.md](text-recognition.md).
 The name shown to users and the version are set once, as `Product` and `Version` in `Directory.Build.props`.
 
 ## The app around it
@@ -31,7 +33,7 @@ window and the scheduler.
 
 `EffectController` gets the shortcut and starts or ends a `PageOverlay` for the window in front. While switched on, it
 moves on when another window comes to the front (`FollowDecision`), but not for the app's own windows, the taskbar, the
-start menu or a dialog of the emphasised window. If the user asked for a window without text, it says so and switches off;
+start menu or a dialog of the emphasised window. If the user asked for a window without text, and text recognition does not help either, it says so and switches off;
 if it only followed there, it keeps looking quietly.
 
 1. **Find** (`PageFinder`, `TargetChooser`). Looks for a document whose text can be read with positions: the one around
@@ -80,7 +82,7 @@ size and place are right, which programs report unreliably.
 - **At rest.** Without input for 1.5 s and without changes, the checks for scrolling become rare (`Attention`). All checks
   pause longer if the program is slow (`CheckPacing`), so that they take only a small share of its time.
 - **Another page in the same window** is noticed by the window title and by asking for the first page again.
-- **Uncovered text.** Words below another window are left out; when that window goes away, they are added.
+- **Uncovered text.** Words below another window are left out, but not the rest of their line; when that window goes away, they are added.
 - **Time limits.** Reading stops after 2 s. If a single request does not return, the overlay disappears after 3 s. Each
   `PageOverlay` has a thread of its own (`AutomationWorker`), so a hanging program holds up nothing else.
 
@@ -137,12 +139,16 @@ parts, and all of them run even if one fails:
 - **Test window:** the settings open the sample text, the overlay lies on the text and lets clicks through, and the text is bolder with it than without.
 - **Settings:** a shortcut that the test holds itself is refused and the old one stays; a free one works at once and is in the
   file. The app starts with a broken settings file.
-- **Messages:** a window with only a password field and a window without text each lead to the right message.
+- **Messages:** a window with only a password field, a window without text and a window that does not say what it shows
+  each lead to the right message.
+- **Text recognition:** see [text-recognition.md](text-recognition.md#start-test).
 - **Notepad** and **Edge** with a local text file and a local web page, without network:
   - at least 60 percent of the visible words are emphasised, and the text is bolder;
   - the overlay takes no focus and lets clicks through;
   - it follows moving and resizing, stays below a window that covers the text, hides when minimised, and fits again after
     scrolling;
+  - of lines that are half covered, the other half is emphasised, and no pixel of the covering window changes;
+  - with a selected area, only the text in it is emphasised, and without it all is as before;
   - each longer emphasis makes the text bolder, no length or weight leads to fewer emphasised words than 40 percent, and
     the way back leads to the same picture;
   - the emphasis moves on to another window and back;
@@ -164,7 +170,8 @@ picture. Pictures show only what the window draws itself: its rectangle also inc
 behind it can be seen.
 
 Every step has a time limit, and so has the whole run. Nothing is skipped silently: if a program is missing, its part
-fails with a message that starts with `GAP`. Pictures, times and what the programs report about their text (never the text
+fails with a message that starts with `GAP`. If the computer lacks only a language pack, the part is reported as `NOT RUN`
+with the reason, as a warning and never as passed. Pictures, times and what the programs report about their text (never the text
 itself) are kept as the artifact `start-test`.
 
 A second step reads the log and shows the result of each part, the cause of a failure and the measurements as annotations

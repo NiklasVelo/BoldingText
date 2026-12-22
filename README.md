@@ -16,14 +16,17 @@ short:
 2. Click into a window with text and press **Ctrl+Shift+F9**. The same shortcut switches the emphasis off again.
 
 While it is on, the emphasis moves on to whatever window you bring to the front, one window at a time. You can close the
-settings; BoldingText keeps running. The symbol has a menu with on/off, settings and quit. Starting BoldingText again
+settings; BoldingText keeps running. The symbol has a menu with on/off, an area, settings and quit. Starting BoldingText again
 also brings the settings back.
+
+To emphasise only a part of the screen, press **Ctrl+Shift+F10** and draw the area with the mouse (Esc cancels). The same
+shortcut lifts it again. The area stays in its place on the screen when windows move.
 
 | Setting | Values |
 | --- | --- |
 | Length | How much of each word is emphasised, 10 to 100 percent |
 | Weight | How bold it is: semi-bold, bold or black |
-| Shortcut | Ctrl+Shift or Alt+Shift with a letter, a digit or F1 to F11 |
+| Shortcut, Area | The two shortcuts: Ctrl+Shift or Alt+Shift with a letter, a digit or F1 to F11 |
 
 Changes take effect at once. If a word would become too wide, its emphasis is a little shorter than chosen. If another program already uses a shortcut, the window says so and the old one stays. The
 settings are kept in `%APPDATA%\BoldingText\settings.json`. If that file is missing or broken, the default values apply.
@@ -51,8 +54,9 @@ colours, is checked in a picture of the screen that never leaves the memory.
 | --- | --- |
 | Notepad, Microsoft Edge with ordinary web pages | Made for these; the start test on Windows checks them |
 | Other browsers based on Chromium, other programs that share their text | May work; not tested |
-| Programs that share no text, programs that run as administrator | Does not work; after the shortcut, a message says so |
-| Text in pictures and scanned documents (OCR) | Does not work |
+| Programs that share no text, but say what they show | Text recognition (OCR) of Windows takes over after a few seconds; needs its language pack |
+| Programs that do not even say what they show, such as games and remote desktops; programs that run as administrator | Does not work, because a password could not be ruled out; a message says so |
+| Text in pictures and scanned documents | Only in windows without other text, and only on a plain background |
 
 These words keep their original look on purpose:
 
@@ -82,7 +86,9 @@ is a reading preference, not a medical or therapeutic product.
 
 - Everything happens on your computer. BoldingText has no network access, no account and no telemetry.
 - Text and pictures from the screen are held in memory only. They are not written to disk or to a log.
-  The only file BoldingText writes holds the three settings.
+  The only file BoldingText writes holds the settings.
+- Text recognition works on your computer, too. Password fields, and everything that could be one, are erased from the
+  picture before; see [docs/text-recognition.md](docs/text-recognition.md).
 - Password fields are not read. Before reading any text, BoldingText asks whether the element is a password field, and
   on web pages it asks this for every element in view. Unless the answer is a clear "no", the text of the element is not
   read.
@@ -121,7 +127,8 @@ dotnet run --project tests/BoldingText.StartTest -- publish/win-x64/BoldingText.
 The library and its tests also run on Linux and macOS. The app and the start test can be compiled there, but
 not started.
 
-How it works inside: [docs/architecture.md](docs/architecture.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md).
+How it works inside: [docs/architecture.md](docs/architecture.md) and
+[docs/text-recognition.md](docs/text-recognition.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md).
 Security problems: [SECURITY.md](SECURITY.md). What has changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Availability
