@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BoldingText.Core/BoldingText.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BoldingText.Core.Tests/BoldingText.Core.Tests.csproj" />
+  </Folder>
+</Solution>
