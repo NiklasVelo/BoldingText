@@ -172,11 +172,41 @@ internal static class NativeMethods
         ? new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)
         : null;
 
+    /// <summary>The window without title bar and borders, on the screen.</summary>
+    public static PixelRect GetContentBounds(nint window)
+    {
+        var corner = default(NativePoint);
+        return GetClientRect(window, out var rect) && ClientToScreen(window, ref corner)
+            ? new PixelRect(corner.X, corner.Y, rect.Right, rect.Bottom)
+            : default;
+    }
+
+    /// <summary>All monitors together.</summary>
+    public static PixelRect GetVirtualScreen()
+    {
+        const int left = 76, top = 77, width = 78, height = 79;
+        return new PixelRect(GetSystemMetrics(left), GetSystemMetrics(top), GetSystemMetrics(width), GetSystemMetrics(height));
+    }
+
+    /// <summary>The place of the mouse pointer in physical pixels.</summary>
+    public static (double X, double Y) GetPointer() => GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+
+    /// <summary>
+    /// Whether a program has asked Windows to keep its window out of pictures of the screen. Windows does not answer for
+    /// every window; the picture is black then, so there is nothing to read in it either.
+    /// </summary>
+    public static bool IsKeptOutOfPictures(nint window) =>
+        GetWindowDisplayAffinity(window, out var affinity) && affinity != 0;
+
     public static double GetScale(nint window)
     {
         var dpi = GetDpiForWindow(window);
         return dpi == 0 ? 1 : dpi / 96.0;
     }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -207,6 +237,21 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool UnregisterHotKey(nint window, int id);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(nint window, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint point);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
 
     private static bool IsTopmost(nint window) => (GetWindowLongPtr(window, GwlExStyle) & (nint)WsExTopmost) != 0;
 

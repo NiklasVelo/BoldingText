@@ -5,9 +5,11 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using BoldingText.App.Automation;
 using BoldingText.App.Interop;
+using BoldingText.App.Recognition;
 using BoldingText.Core.Capture;
 using BoldingText.Core.Geometry;
 using BoldingText.Core.Layout;
+using BoldingText.Core.Recognition;
 using BoldingText.Core.Settings;
 using BoldingText.Core.Tracking;
 using UiAutomation = System.Windows.Automation.Automation;
@@ -62,6 +64,17 @@ internal sealed class PageOverlay : IDisposable
     private static readonly TimeSpan SearchInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(2);
 
+    /// <summary>Looks for changes after text recognition. Compares pictures, which costs more than asking for places.</summary>
+    private static readonly TimeSpan PictureInterval = TimeSpan.FromMilliseconds(200);
+
+    private static readonly TimeSpan CalmPictureInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>For changes away from the emphasised text: recognising again makes the emphasis blink.</summary>
+    private static readonly TimeSpan RecognitionInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Longest time for recognising text, in addition to <see cref="ReadLimit"/>.</summary>
+    private static readonly TimeSpan RecognitionLimit = TimeSpan.FromSeconds(4);
+
     /// <summary>Windows that come back are animated; before that ends, their text is not where it belongs.</summary>
     private static readonly TimeSpan AppearTime = TimeSpan.FromMilliseconds(400);
 
@@ -77,15 +90,19 @@ internal sealed class PageOverlay : IDisposable
     private readonly uint _process;
 
     private readonly bool _isExplicit;
+    private readonly string _class;
     private AppSettings _settings;
+    private PixelRect? _region;
 
     // Used on the worker only.
+    private TextRecognizer? _recognizer;
     private UiaPage? _page;
     private bool _pageIsFirst;
     private AutomationElement? _subscribed;
 
     // Written on the worker, read anywhere.
     private volatile string? _chosen;
+    private volatile string? _recognition;
     private volatile RequestTimes _times = new();
 
     private IReadOnlyList<string> _covering = [];
@@ -93,6 +110,16 @@ internal sealed class PageOverlay : IDisposable
     private IReadOnlyList<string> _leftOut = [];
     private string _start = string.Empty;
     private PageContent? _content;
+
+    /// <summary>Takes the place of all questions to the program while the text comes from recognition.</summary>
+    private PictureWatch? _watch;
+
+    /// <summary>Since when the program has not shared any text; null while it does.</summary>
+    private TimeSpan? _missingSince = TimeSpan.Zero;
+
+    private bool _triedRecognition;
+    private TimeSpan _nextPictureCheck;
+    private TimeSpan _earliestRecognition;
     private IReadOnlyList<PixelRect> _covered = [];
     private PixelRect? _windowBounds;
     private PixelRect? _sceneBounds;
@@ -117,15 +144,18 @@ internal sealed class PageOverlay : IDisposable
 
     /// <param name="window">The window of another program.</param>
     /// <param name="settings">Length and weight of the emphasis.</param>
+    /// <param name="region">The area of the screen to stay in; null for the whole window.</param>
     /// <param name="isExplicit">
     /// Whether the user asked for exactly this window. Then the overlay gives up with a message if there is no text.
     /// Otherwise it keeps looking quietly, because text can appear later.
     /// </param>
-    public PageOverlay(nint window, AppSettings settings, bool isExplicit)
+    public PageOverlay(nint window, AppSettings settings, PixelRect? region, bool isExplicit)
     {
         Window = window;
         _settings = settings;
+        _region = region;
         _isExplicit = isExplicit;
+        _class = NativeMethods.GetClass(window);
         _title = NativeMethods.GetTitle(window);
         _ = NativeMethods.GetWindowThreadProcessId(window, out _process);
         _windowBounds = NativeMethods.GetBounds(window);
@@ -170,6 +200,8 @@ internal sealed class PageOverlay : IDisposable
                 $"captures: {_captures}",
                 FormattableString.Invariant($"last capture: {CaptureTime.TotalMilliseconds:0} ms"),
                 "element: " + (_chosen ?? "none"),
+                "text recognition: " + (_recognition ?? "not used"),
+                "selected area: " + (_region is { } region ? region : "none"),
             };
             if (Report is { } report)
             {
@@ -196,6 +228,13 @@ internal sealed class PageOverlay : IDisposable
         Notify(TargetChange.Invalidated);
     }
 
+    /// <summary>Stays in an area of the screen, or emphasises the whole window again.</summary>
+    public void SetRegion(PixelRect? region)
+    {
+        _region = region;
+        Notify(TargetChange.Invalidated);
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -211,6 +250,11 @@ internal sealed class PageOverlay : IDisposable
         _contentWatcher.Dispose();
         _overlay.Close();
         _ = _worker.RunAsync(() => Guard(Unsubscribe));
+        _ = _worker.RunAsync(() =>
+        {
+            _recognizer?.Dispose();
+            return true;
+        });
         _worker.Dispose();
     }
 
@@ -259,11 +303,12 @@ internal sealed class PageOverlay : IDisposable
 
         if (_busy)
         {
-            if (!_wasActive && _isExplicit && now - _busySince > SearchLimit + AnswerLimit)
+            var limit = AnswerLimit + (_triedRecognition ? RecognitionLimit : TimeSpan.Zero);
+            if (!_wasActive && _isExplicit && now - _busySince > SearchLimit + limit)
             {
                 End(PageOverlayStatus.NotResponding);
             }
-            else if ((_wasActive || !_isExplicit) && now - _busySince > AnswerLimit && Status != PageOverlayStatus.NotResponding)
+            else if ((_wasActive || !_isExplicit) && now - _busySince > limit && Status != PageOverlayStatus.NotResponding)
             {
                 Notify(TargetChange.Invalidated);
                 SetStatus(PageOverlayStatus.NotResponding);
@@ -290,6 +335,13 @@ internal sealed class PageOverlay : IDisposable
             if (_scheduler.TryBegin(now, out var ticket))
             {
                 await CaptureAsync(ticket);
+            }
+            else if (_watch is not null)
+            {
+                if (_content is not null && now >= _nextPictureCheck)
+                {
+                    await CheckPictureAsync(_content, _watch);
+                }
             }
             else if (_content is not null && now >= _nextTextCheck)
             {
@@ -358,6 +410,12 @@ internal sealed class PageOverlay : IDisposable
         if (_windowBounds is { } before)
         {
             var change = ChangeDetector.Compare(before, after);
+            if (change == TargetChange.Moved && _region is not null)
+            {
+                // The area stays where it is, so other words are in it now.
+                change = TargetChange.Invalidated;
+            }
+
             if (change == TargetChange.Moved && _sceneBounds is { } scene)
             {
                 MoveOverlay(scene.Offset(after.Left - before.Left, after.Top - before.Top));
@@ -385,12 +443,14 @@ internal sealed class PageOverlay : IDisposable
             _overlay.Place(bounds);
         }
 
-        var (settings, scale) = (_settings, _overlay.Scale);
+        var (settings, scale, region) = (_settings, _overlay.Scale, _region);
         var acceptFields = _wasActive || _clock.Elapsed > FieldDelay;
         var forget = _forgetPage;
         _forgetPage = false;
         var started = _clock.Elapsed;
-        var result = await _worker.RunAsync(() => Capture(settings, scale, acceptFields, forget));
+        var missingFor = _missingSince is { } since ? started - since : TimeSpan.Zero;
+        _triedRecognition = acceptFields && RecognitionDecision.IsDue(missingFor, _class);
+        var result = await _worker.RunAsync(() => Capture(settings, scale, region, acceptFields, forget, missingFor));
         if (_disposed)
         {
             return;
@@ -415,6 +475,10 @@ internal sealed class PageOverlay : IDisposable
     {
         _captures++;
         _content = capture.Content;
+        _watch = capture.Watch;
+        _missingSince = _watch is null ? null : _missingSince ?? now;
+        _nextPictureCheck = now + PictureInterval;
+        _earliestRecognition = now + RecognitionInterval;
         _covered = capture.Covered;
         _covering = capture.Covering;
         _caret = capture.Caret;
@@ -439,9 +503,11 @@ internal sealed class PageOverlay : IDisposable
             _captureAt = now + TimeSpan.FromMilliseconds(700);
         }
 
-        var status = Report.Shown > 0 ? PageOverlayStatus.Active : PageOverlayStatus.NothingMatched;
+        var status = Report.Shown > 0 ? PageOverlayStatus.Active
+            : Report.Total == 0 && _region is not null ? PageOverlayStatus.NothingInRegion
+            : PageOverlayStatus.NothingMatched;
         SetStatus(status);
-        if (isFirst && _isExplicit && status == PageOverlayStatus.NothingMatched)
+        if (isFirst && _isExplicit && status != PageOverlayStatus.Active)
         {
             NoticeWindow.Show(PageOverlayMessages.For(status, _settings.Shortcut), _windowBounds);
         }
@@ -450,9 +516,27 @@ internal sealed class PageOverlay : IDisposable
     private void Fail(PageOverlayStatus status, TimeSpan now)
     {
         _content = null;
+        if (status is PageOverlayStatus.NoText or PageOverlayStatus.NoLanguage or PageOverlayStatus.Unclear)
+        {
+            _missingSince ??= now;
+        }
+
         _forgetPage |= status != PageOverlayStatus.KeepsChanging;
         ClearOverlay();
-        var isSearching = !_wasActive && now <= SearchLimit;
+        if (status == PageOverlayStatus.NothingInRegion)
+        {
+            // Nothing is wrong with the window. The user can move it or choose another area.
+            if (_isExplicit && Status != status)
+            {
+                NoticeWindow.Show(PageOverlayMessages.For(status, _settings.Shortcut), _windowBounds);
+            }
+
+            SetStatus(status);
+            _captureAt = now + RetryInterval;
+            return;
+        }
+
+        var isSearching = !_wasActive && (now <= SearchLimit || (status == PageOverlayStatus.NoText && !_triedRecognition));
         if (!_wasActive && !isSearching && _isExplicit)
         {
             End(status);
@@ -468,7 +552,39 @@ internal sealed class PageOverlay : IDisposable
         }
         else
         {
-            _captureAt = now + SearchInterval;
+            _captureAt = now + CheckPacing.RestAfter(_triedRecognition ? CaptureTime : TimeSpan.Zero, SearchInterval);
+        }
+    }
+
+    /// <summary>
+    /// Compares the window with the picture its text was recognised in. The program does not tell about changes: if it
+    /// did, its text could have been read.
+    /// </summary>
+    private async Task CheckPictureAsync(PageContent content, PictureWatch watch)
+    {
+        var started = _clock.Elapsed;
+        var covered = FindCovered(content.State.Bounds);
+        var change = await _worker.RunAsync(() => Guard<PictureChange?>(
+            () => watch.Compare(ScreenCapture.Take(watch.Bounds), covered)));
+        if (_disposed || !ReferenceEquals(content, _content))
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        _nextPictureCheck = now + CheckPacing.RestAfter(now - started, _wasCalm ? CalmPictureInterval : PictureInterval);
+        var title = NativeMethods.GetTitle(Window);
+        if (change is null or PictureChange.AtText || title != _title)
+        {
+            _title = title;
+            Notify(TargetChange.Invalidated, ContentQuietPeriod);
+        }
+        else if (Stacking.IsUncovered(_covered, covered)
+            || (change == PictureChange.Elsewhere && now >= _earliestRecognition))
+        {
+            // The words shown are still right; there may be more now.
+            _covered = [];
+            Notify(TargetChange.Moved);
         }
     }
 
@@ -567,6 +683,10 @@ internal sealed class PageOverlay : IDisposable
         {
             _scheduler.Postpone(_clock.Elapsed, ContentQuietPeriod);
         }
+        else if (_watch is not null)
+        {
+            _nextPictureCheck = Min(_nextPictureCheck, _clock.Elapsed + MarkInterval);
+        }
         else
         {
             _nextTextCheck = Min(_nextTextCheck, _earliestTextCheck);
@@ -632,15 +752,26 @@ internal sealed class PageOverlay : IDisposable
 
     // Everything below runs on the worker.
     private PageCapture Capture(
-        AppSettings settings, double overlayScale, bool acceptFields, bool forgetPage)
+        AppSettings settings,
+        double overlayScale,
+        PixelRect? region,
+        bool acceptFields,
+        bool forgetPage,
+        TimeSpan missingFor)
     {
         var times = new RequestTimes();
         _times = times;
+        _recognition = null;
         try
         {
             if (forgetPage)
             {
                 _page = null;
+            }
+
+            if (region is { } chosen && NativeMethods.GetBounds(Window) is { } outer && outer.Intersect(chosen).IsEmpty)
+            {
+                return new PageCapture(PageOverlayStatus.NothingInRegion);
             }
 
             if (_page is null)
@@ -650,8 +781,11 @@ internal sealed class PageOverlay : IDisposable
                 _chosen = null;
                 if (_page is null)
                 {
-                    return new PageCapture(
-                        search.HasPasswordField ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
+                    return acceptFields
+                        && RecognitionDecision.ShouldRecognize(TextSearchOutcome.NoElement, missingFor, _class)
+                        ? Recognize(settings, overlayScale, region, null, times)
+                        : new PageCapture(
+                            search.HasPasswordField ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
                 }
             }
 
@@ -660,8 +794,19 @@ internal sealed class PageOverlay : IDisposable
             var reading = Read(_page, withLooks: true);
             if (reading.Content is not { } content)
             {
+                var outcome = reading.Status == CaptureStatus.Refused ? TextSearchOutcome.Refused
+                    : reading.Status == CaptureStatus.Empty ? TextSearchOutcome.Empty
+                    : TextSearchOutcome.Failed;
+                if (RecognitionDecision.ShouldRecognize(outcome, missingFor, _class))
+                {
+                    // Only the page itself: around it are menus and toolbars.
+                    var page = _page.GetBounds();
+                    _page = null;
+                    return Recognize(settings, overlayScale, region, page, times);
+                }
+
                 return new PageCapture(
-                    reading.Status == CaptureStatus.Refused ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
+                    outcome == TextSearchOutcome.Refused ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
             }
 
             var covering = Stacking.FindCovering(
@@ -678,7 +823,7 @@ internal sealed class PageOverlay : IDisposable
             var renderer = new PageRenderer(FontWeight.FromOpenTypeWeight(settings.Weight));
             var covered = covering.Select(window => window.Bounds.Intersect(content.State.Bounds)).ToList();
             var scene = times.Measure("matching", () => PageLayout.Arrange(
-                content, image, covered, caret, NativeMethods.GetScale(Window), settings.Emphasis, renderer));
+                content, image, covered, caret, NativeMethods.GetScale(Window), settings.Emphasis, renderer, region));
             var drawing = times.Measure("drawing", () => renderer.Draw(scene, overlayScale));
             return new PageCapture(
                 PageOverlayStatus.Active, content, scene, drawing, covered, [.. covering.Select(Describe)], caret);
@@ -691,7 +836,8 @@ internal sealed class PageOverlay : IDisposable
         catch (Exception e) when (e is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            // Deliberately not logged: messages could contain text from the screen.
+            // The message is deliberately left out: it could contain text from the screen.
+            _recognition = _recognition is null ? null : $"{_recognition}, failed: {e.GetType().Name} 0x{e.HResult:X8}";
             _page = null;
             return new PageCapture(PageOverlayStatus.NoText);
         }
@@ -703,6 +849,97 @@ internal sealed class PageOverlay : IDisposable
                 _page.Times = new RequestTimes();
             }
         }
+    }
+
+    /// <summary>
+    /// Finds the text in a picture, for windows that do not share it. The order matters: first it is clear what must not
+    /// be read, then a picture is taken, then it is checked that this still holds, and only then is anything recognised.
+    /// </summary>
+    /// <param name="settings">Length and weight.</param>
+    /// <param name="overlayScale">The scale of the overlay.</param>
+    /// <param name="region">The area the user has chosen, if any.</param>
+    /// <param name="page">The only part of the window that matters, if known.</param>
+    /// <param name="times">For the report.</param>
+    private PageCapture Recognize(
+        AppSettings settings, double overlayScale, PixelRect? region, PixelRect? page, RequestTimes times)
+    {
+        if (NativeMethods.IsKeptOutOfPictures(Window))
+        {
+            _recognition = "not allowed, the window is kept out of pictures";
+            return new PageCapture(PageOverlayStatus.Unclear);
+        }
+
+        var area = NativeMethods.GetContentBounds(Window).Intersect(NativeMethods.GetVirtualScreen());
+        area = page is { } inner ? area.Intersect(inner) : area;
+        if (area.IsEmpty)
+        {
+            return new PageCapture(PageOverlayStatus.NoText);
+        }
+
+        area = region is { } chosen ? area.Intersect(chosen) : area;
+        if (area.IsEmpty)
+        {
+            return new PageCapture(PageOverlayStatus.NothingInRegion);
+        }
+
+        var budget = new ReadBudget(ReadLimit + RecognitionLimit, () => _clock.Elapsed, _closing.Token);
+        var map = times.Measure("surfaces", () => SurfaceReader.Read(Window, area, budget));
+        _recognition = $"{map.Readable.Count} readable and {map.Protected.Count} protected elements, certain {map.IsCertain}";
+        if (!map.MayReadAnything)
+        {
+            return new PageCapture(
+                map.IsCertain && map.HasPassword ? PageOverlayStatus.PasswordField : PageOverlayStatus.Unclear);
+        }
+
+        _recognizer ??= times.Measure("start of text recognition", TextRecognizer.TryCreate);
+        if (_recognizer is null)
+        {
+            _recognition += ", no language pack";
+            return new PageCapture(PageOverlayStatus.NoLanguage);
+        }
+
+        var covering = Stacking.FindCovering(NativeMethods.GetWindowsAbove(Window), _overlay.Handle, area);
+        var covered = covering.Select(window => window.Bounds.Intersect(area)).ToList();
+        var image = times.Measure("picture", () => ScreenCapture.Take(area));
+        if (!map.Matches(times.Measure("surfaces", () => SurfaceReader.Read(Window, area, budget)))
+            || !covered.SequenceEqual(FindCovered(area)))
+        {
+            // A password field could have come into view just before the picture.
+            return new PageCapture(PageOverlayStatus.KeepsChanging);
+        }
+
+        var words = times.Measure("text recognition", () =>
+        {
+            var picture = RecognitionPicture.Create(image, map, covered, _recognizer.MaximumSide);
+            return _recognizer.Recognize(picture, budget);
+        });
+        _recognition += $", language {_recognizer.Language}, {words.Count} words found";
+
+        var scene = times.Measure("matching", () => RecognizedLayout.Arrange(
+            words, image, map, covered, settings.Emphasis, settings.Weight));
+        if (scene.Report.Total < RecognitionDecision.MinimumWords)
+        {
+            return new PageCapture(region is not null ? PageOverlayStatus.NothingInRegion
+                : map.HasPassword ? PageOverlayStatus.PasswordField
+                : PageOverlayStatus.NoText);
+        }
+
+        var caret = NativeMethods.GetCaret(Window);
+        var watch = new PictureWatch(
+            image, scene.Lines, scene.Patches.Select(patch => patch.Area), map, caret.IsEmpty ? [] : [caret.Grow(1)]);
+
+        // Recognition takes long enough for the user to scroll.
+        if (watch.Compare(ScreenCapture.Take(area), covered) == PictureChange.AtText)
+        {
+            return new PageCapture(PageOverlayStatus.KeepsChanging);
+        }
+
+        var content = new PageContent(new PageState(area, []), [], map.Protected, new PageMarks(area, []));
+        var drawn = new PageScene(image.Bounds, [], scene.Report) { Patches = scene.Patches };
+        var drawing = times.Measure(
+            "drawing", () => new PageRenderer(FontWeight.FromOpenTypeWeight(settings.Weight)).Draw(drawn, overlayScale));
+        return new PageCapture(
+            PageOverlayStatus.Active, content, drawn, drawing, covered, [.. covering.Select(Describe)], caret, watch);
     }
 
     /// <summary>Class, program and place of a window. Never its title: it can be private.</summary>
@@ -807,7 +1044,8 @@ internal sealed class PageOverlay : IDisposable
         Drawing? Drawing = null,
         IReadOnlyList<PixelRect>? CoveredAreas = null,
         IReadOnlyList<string>? CoveringWindows = null,
-        PixelRect Caret = default)
+        PixelRect Caret = default,
+        PictureWatch? Watch = null)
     {
         public IReadOnlyList<PixelRect> Covered => CoveredAreas ?? [];
 

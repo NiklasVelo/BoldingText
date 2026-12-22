@@ -20,7 +20,7 @@ public partial class SettingsWindow : Window
     /// <summary>True while the window itself fills its controls.</summary>
     private bool _isFilling;
 
-    internal SettingsWindow(AppSettings settings, EffectController effect, bool isShortcutRegistered)
+    internal SettingsWindow(AppSettings settings, EffectController effect, bool isShortcutRegistered, bool isRegionShortcutRegistered)
     {
         _isFilling = true;
         InitializeComponent();
@@ -33,12 +33,19 @@ public partial class SettingsWindow : Window
         WeightBox.SelectedIndex = AppSettings.Weights.ToList().IndexOf(settings.Weight);
         ModifiersBox.ItemsSource = Enum.GetValues<ShortcutModifiers>().Select(Shortcut.Describe).ToList();
         KeyBox.ItemsSource = Shortcut.Keys;
+        RegionModifiersBox.ItemsSource = ModifiersBox.ItemsSource;
+        RegionKeyBox.ItemsSource = Shortcut.Keys;
         ShowShortcut();
         _isFilling = false;
 
         if (!isShortcutRegistered)
         {
             SettingsMessage.Text = $"{settings.Shortcut} is used by another program. Choose another shortcut.";
+        }
+        else if (!isRegionShortcutRegistered)
+        {
+            SettingsMessage.Text =
+                $"{settings.RegionShortcut} is used by another program. Choose another shortcut for the area.";
         }
 
         UpdatePreview();
@@ -55,6 +62,9 @@ public partial class SettingsWindow : Window
 
     /// <summary>Registers a shortcut; false if another program has it.</summary>
     internal Func<Shortcut, bool>? TryChangeShortcut { get; set; }
+
+    /// <summary>The same for the shortcut that selects an area.</summary>
+    internal Func<Shortcut, bool>? TryChangeRegionShortcut { get; set; }
 
     internal void TellSaved(bool succeeded)
     {
@@ -89,21 +99,45 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnShortcutChanged(object sender, SelectionChangedEventArgs e)
+    private void OnShortcutChanged(object sender, SelectionChangedEventArgs e) => ChangeShortcut(
+        ModifiersBox,
+        KeyBox,
+        _settings.Shortcut,
+        _settings.RegionShortcut,
+        TryChangeShortcut,
+        wanted => _settings with { Shortcut = wanted });
+
+    private void OnRegionShortcutChanged(object sender, SelectionChangedEventArgs e) => ChangeShortcut(
+        RegionModifiersBox,
+        RegionKeyBox,
+        _settings.RegionShortcut,
+        _settings.Shortcut,
+        TryChangeRegionShortcut,
+        wanted => _settings with { RegionShortcut = wanted });
+
+    private void ChangeShortcut(
+        ComboBox modifiers,
+        ComboBox keys,
+        Shortcut current,
+        Shortcut other,
+        Func<Shortcut, bool>? tryChange,
+        Func<Shortcut, AppSettings> change)
     {
-        if (_isFilling || ModifiersBox.SelectedIndex < 0 || KeyBox.SelectedItem is not string key)
+        if (_isFilling || modifiers.SelectedIndex < 0 || keys.SelectedItem is not string key)
         {
             return;
         }
 
-        var wanted = new Shortcut((ShortcutModifiers)ModifiersBox.SelectedIndex, key);
-        if (TryChangeShortcut?.Invoke(wanted) == true)
+        var wanted = new Shortcut((ShortcutModifiers)modifiers.SelectedIndex, key);
+        if (wanted != other && tryChange?.Invoke(wanted) == true)
         {
-            Apply(_settings with { Shortcut = wanted });
+            Apply(change(wanted));
             return;
         }
 
-        SettingsMessage.Text = $"{wanted} is used by another program. {_settings.Shortcut} stays.";
+        SettingsMessage.Text = wanted == other
+            ? $"{wanted} is the other shortcut already. {current} stays."
+            : $"{wanted} is used by another program. {current} stays.";
         _isFilling = true;
         ShowShortcut();
         _isFilling = false;
@@ -121,6 +155,8 @@ public partial class SettingsWindow : Window
     {
         ModifiersBox.SelectedIndex = (int)_settings.Shortcut.Modifiers;
         KeyBox.SelectedItem = _settings.Shortcut.Key;
+        RegionModifiersBox.SelectedIndex = (int)_settings.RegionShortcut.Modifiers;
+        RegionKeyBox.SelectedItem = _settings.RegionShortcut.Key;
     }
 
     private void UpdateEffect(object? sender, EventArgs e)
