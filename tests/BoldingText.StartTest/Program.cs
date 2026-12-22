@@ -106,7 +106,7 @@ try
 catch (Exception e)
 #pragma warning restore CA1031
 {
-    log.Write($"FAILED: {Describe(e)}");
+    log.Write($"FAILED: {StartTestException.Describe(e)}");
     running?.RecordFailure();
     failed.Add("start");
 }
@@ -137,11 +137,15 @@ void Part(string name, Action test, Action? recordFailure = null)
     catch (Exception e)
 #pragma warning restore CA1031
     {
-        failed.Add(name);
+        if (!failed.Contains(name))
+        {
+            failed.Add(name);
+        }
+
         result = e is StartTestException && e.Message.StartsWith(LogReport.Gap, StringComparison.Ordinal)
             ? LogReport.Gap
             : LogReport.Failed;
-        log.Write($"FAILED: {Describe(e)}");
+        log.Write($"FAILED: {StartTestException.Describe(e)}");
         recordFailure?.Invoke();
     }
 
@@ -159,6 +163,10 @@ void TestProgram(AppDriver app, string name, Func<TargetProgram> start, Action<P
             page = new PageTest(name, app, other, output, log);
             test(page, other);
             page.CheckClose();
+            if (page.HasFailed && !failed.Contains(name))
+            {
+                failed.Add(name);
+            }
         },
         () => page?.RecordFailure());
     other?.Dispose();
@@ -251,7 +259,7 @@ void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(() =>
 
 void TestEdge(PageTest test, TargetProgram edge) => test.Run(
     () => PageTest.ToRect(edge.Find("plain"), "first paragraph"),
-    (without, with, _) =>
+    (without, with) =>
     {
         (Picture Without, Picture With) Both(string id)
         {
@@ -302,23 +310,6 @@ void TestEdge(PageTest test, TargetProgram edge) => test.Run(
             }
         }
     });
-
-// The message, and where it happened: the topmost lines of the stack are enough for that.
-static string Describe(Exception e)
-{
-    var text = new StringBuilder();
-    for (var error = e; error is not null && text.Length < 3000; error = error.InnerException)
-    {
-        text.Append(text.Length > 0 ? "\nCaused by " : string.Empty);
-        text.Append(error is StartTestException ? error.Message : $"{error.GetType().FullName}: {error.Message}");
-        foreach (var line in (error.StackTrace ?? string.Empty).ReplaceLineEndings("\n").Split('\n').Take(6))
-        {
-            text.Append('\n').Append(line);
-        }
-    }
-
-    return text.ToString();
-}
 
 void TryDelete(string folder)
 {

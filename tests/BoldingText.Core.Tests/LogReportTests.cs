@@ -95,6 +95,18 @@ public class LogReportTests
     }
 
     [Fact]
+    public void Spreads_long_measurements_over_several_messages()
+    {
+        var values = Enumerable.Range(0, 60).Select(i => $"  1.00 s  Measured: {i} {new string('x', 100)}");
+        var all = Summarize($"  1.00 s  --- one ---\n{string.Join('\n', values)}\n  2.00 s  RESULT: PASSED\n  2.00 s  --- two ---\n  2.00 s  RESULT: PASSED");
+
+        Assert.Equal(["Start test, measured: one (1 of 2)", "Start test, measured: one (2 of 2)"], all.Take(2).Select(item => item.Title));
+        Assert.All(all, item => Assert.DoesNotContain("shortened", item.ToString(), StringComparison.Ordinal));
+        Assert.StartsWith("0 x", all[0].Message, StringComparison.Ordinal);
+        Assert.Contains("\n59 x", all[1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Stays_within_ten_per_level()
     {
         var log = string.Join('\n', Enumerable.Range(0, 14).Select(i =>

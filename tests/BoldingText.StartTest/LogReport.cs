@@ -103,8 +103,11 @@ internal static partial class LogReport
             var values = part.TextsOf(MeasuredPrefix);
             if (values.Count > 0)
             {
-                measured.Add(new Annotation(
-                    AnnotationLevel.Notice, $"Start test, measured: {part.Name}", string.Join('\n', values)));
+                var pages = Paginate(string.Join('\n', values).Split('\n'));
+                measured.AddRange(pages.Select((page, i) => new Annotation(
+                    AnnotationLevel.Notice,
+                    $"Start test, measured: {part.Name}" + (pages.Count > 1 ? $" ({i + 1} of {pages.Count})" : string.Empty),
+                    page)));
             }
         }
 
@@ -122,6 +125,25 @@ internal static partial class LogReport
             .. Limit(results.Where(annotation => annotation.Level == AnnotationLevel.Error)),
             .. Limit([.. measured, .. results.Where(annotation => annotation.Level == AnnotationLevel.Notice)]),
         ];
+    }
+
+    /// <summary>Spreads lines over as many messages as they need, instead of cutting off the end.</summary>
+    private static List<string> Paginate(IEnumerable<string> lines)
+    {
+        var pages = new List<string>();
+        foreach (var line in lines)
+        {
+            if (pages.Count > 0 && pages[^1].Length + 1 + line.Length <= Annotation.MaximumLength)
+            {
+                pages[^1] += "\n" + line;
+            }
+            else
+            {
+                pages.Add(line);
+            }
+        }
+
+        return pages;
     }
 
     private static Annotation DescribeResult(Part part, bool finished)

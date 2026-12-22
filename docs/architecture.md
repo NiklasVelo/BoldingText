@@ -33,7 +33,8 @@ window and the scheduler.
    of password fields are erased from the copy. If anything moved since the reading, everything is thrown away.
 4. **Match** (`PageLayout`, `FontMatcher`, `TextColors`). Looks for each word in the picture. It must begin and end where
    the font says, be as high as expected and have gaps on both sides. Background and text colour come from the pixels; a
-   reported colour is used only if the pixels agree. **Whatever does not fit keeps its original look.**
+   reported colour is used only if the pixels agree. The font size is measured on each line, and most lines have to
+   agree; a browser can report the text of a whole paragraph with the place of the only line in view. **Whatever does not fit keeps its original look.**
 5. **Draw** (`PageRenderer`). Fills the area of each word with its background colour and draws the word on top. This also
    happens on the worker; the UI thread only shows the finished drawing.
 
@@ -117,6 +118,10 @@ parts, and all of them run even if one fails:
   change by a single pixel.
 - **Closing:** the app ends with exit code 0.
 
+Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
+Pictures show only what the window draws itself: its rectangle also includes invisible borders, through which the windows
+behind it can be seen.
+
 Every step has a time limit, and so has the whole run. Nothing is skipped silently: if a program is missing, its part
 fails with a message that starts with `GAP`. Pictures, times and what the programs report about their text (never the text
 itself) are kept as the artifact `start-test`.
@@ -126,7 +131,8 @@ on the page of the run, which needs no login (`LogReport`). It works from the lo
 crashed, ran out of time or never started.
 
 The app itself tells how its last capture went: the chosen element, the time per kind of request, the windows that cover
-the text (class, program and place, never the title) and the first word it did not find. This is the help text of its
+the text (class, program and place, never the title), how each font was chosen or why it was rejected, and the first word
+it did not find. This is the help text of its
 status line, so the start test can read it without a test mode.
 
 ## Known limits

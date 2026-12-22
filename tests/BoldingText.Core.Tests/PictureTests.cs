@@ -45,6 +45,21 @@ public class PictureTests
     }
 
     [Fact]
+    public void Tells_where_pictures_differ()
+    {
+        var before = Filled(40, 30, 255);
+        var after = Filled(40, 30, 255);
+        after.Pixels[((15 * 40) + 20) * 4] = 0;
+        after.Pixels[((3 * 40) + 38) * 4] = 0;
+
+        Assert.Equal(
+            "2 of 1200 pixels differ, from 20,3 to 38,15; 1 in the text area 12,12 to 28,18; 1 within 10 pixels of the edge",
+            after.DescribeDifference(before, 12, 12, 28, 18));
+        Assert.Equal("no pixel differs", before.DescribeDifference(before, 0, 0, 1, 1));
+        Assert.Contains("sizes differ", before.DescribeDifference(Filled(2, 2, 0), 0, 0, 1, 1), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Main_color_is_the_most_frequent_one()
     {
         var picture = Filled(4, 4, 32);

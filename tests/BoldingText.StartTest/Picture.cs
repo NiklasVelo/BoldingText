@@ -33,12 +33,7 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         var different = 0;
         for (var i = 0; i < Pixels.Length; i += 4)
         {
-            if (Math.Abs(Pixels[i] - other.Pixels[i]) > Tolerance
-                || Math.Abs(Pixels[i + 1] - other.Pixels[i + 1]) > Tolerance
-                || Math.Abs(Pixels[i + 2] - other.Pixels[i + 2]) > Tolerance)
-            {
-                different++;
-            }
+            different += DiffersAt(other, i) ? 1 : 0;
         }
 
         return (double)different / (Width * Height);
@@ -68,4 +63,47 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
 
         return counts.MaxBy(entry => entry.Value).Key;
     }
+
+    /// <summary>Where the pictures differ: the number of pixels, their outline and how they are spread.</summary>
+    /// <param name="other">A picture of the same size.</param>
+    /// <param name="left">Left edge of the text area in the picture.</param>
+    /// <param name="top">Its top edge.</param>
+    /// <param name="right">Its right edge.</param>
+    /// <param name="bottom">Its bottom edge.</param>
+    public string DescribeDifference(Picture other, int left, int top, int right, int bottom)
+    {
+        if (Width != other.Width || Height != other.Height)
+        {
+            return $"the sizes differ: {Width} x {Height} and {other.Width} x {other.Height}";
+        }
+
+        const int edge = 10;
+        var (count, inText, atEdge) = (0, 0, 0);
+        var (minX, minY, maxX, maxY) = (Width, Height, -1, -1);
+        for (var y = 0; y < Height; y++)
+        {
+            for (var x = 0; x < Width; x++)
+            {
+                if (!DiffersAt(other, ((y * Width) + x) * 4))
+                {
+                    continue;
+                }
+
+                count++;
+                inText += x >= left && x < right && y >= top && y < bottom ? 1 : 0;
+                atEdge += x < edge || y < edge || x >= Width - edge || y >= Height - edge ? 1 : 0;
+                (minX, minY, maxX, maxY) = (Math.Min(minX, x), Math.Min(minY, y), Math.Max(maxX, x), Math.Max(maxY, y));
+            }
+        }
+
+        return count == 0
+            ? "no pixel differs"
+            : $"{count} of {Width * Height} pixels differ, from {minX},{minY} to {maxX},{maxY}; "
+                + $"{inText} in the text area {left},{top} to {right},{bottom}; {atEdge} within {edge} pixels of the edge";
+    }
+
+    private bool DiffersAt(Picture other, int i) =>
+        Math.Abs(Pixels[i] - other.Pixels[i]) > Tolerance
+        || Math.Abs(Pixels[i + 1] - other.Pixels[i + 1]) > Tolerance
+        || Math.Abs(Pixels[i + 2] - other.Pixels[i + 2]) > Tolerance;
 }

@@ -98,7 +98,7 @@ internal sealed class AppDriver : IDisposable
         () => PageStatus.StartsWith(start, StringComparison.Ordinal),
         DescribePageStatus);
 
-    public string DescribePageStatus() => $"the app says \"{PageStatus}\" ({(PageDetails is { Length: > 0 } text ? text : "no numbers")})";
+    public string DescribePageStatus() => $"the app says \"{PageStatus}\"";
 
     /// <summary>Makes the window the active one by a click on a place without function.</summary>
     public void Activate()

@@ -46,6 +46,20 @@ internal static class NativeMethods
     public static NativeRect GetBounds(nint window) =>
         GetWindowRect(window, out var rect) ? rect : throw new Win32Exception();
 
+    /// <summary>
+    /// The part of a window that it really draws. <see cref="GetBounds"/> also includes the invisible borders for
+    /// resizing, through which whatever lies behind the window can be seen. The thin frame line is left out too: Windows
+    /// draws it partly transparent.
+    /// </summary>
+    public static NativeRect GetVisibleBounds(nint window)
+    {
+        const int extendedFrameBounds = 9;
+        const int line = 2;
+        Marshal.ThrowExceptionForHR(
+            DwmGetWindowAttribute(window, extendedFrameBounds, out var rect, Marshal.SizeOf<NativeRect>()));
+        return new NativeRect(rect.Left + line, rect.Top + line, rect.Right - line, rect.Bottom - line);
+    }
+
     /// <summary>Keeps other windows from covering the window. Windows it owns come along.</summary>
     public static void MoveToFront(nint window, int x, int y)
     {
@@ -304,6 +318,13 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsWindow(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(nint window);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, int attribute, out NativeRect value, int size);
 
     [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
     public static extern uint GetDpi(nint window);
