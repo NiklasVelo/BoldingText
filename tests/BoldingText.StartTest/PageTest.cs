@@ -127,6 +127,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         if (_isBroken)
         {
             log.Write($"FAILED: Not run: {what}, because the test could not go on.");
+            log.Write($"Measured: step \"{what}\": not run.");
             return;
         }
 
@@ -134,6 +135,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         {
             check();
             log.Write($"OK: step \"{what}\".");
+            log.Write($"Measured: step \"{what}\": passed.");
         }
 #pragma warning disable CA1031 // The other steps should still run.
         catch (Exception e)
@@ -141,6 +143,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         {
             HasFailed = true;
             log.Write($"FAILED: Step \"{what}\": {StartTestException.Describe(e)}");
+            log.Write($"Measured: step \"{what}\": FAILED.");
             RecordState(what.Replace(' ', '-'));
             try
             {
@@ -269,13 +272,18 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
     private void CheckWords()
     {
-        var count = WordCount().Match(app.PageStatus);
-        var (shown, total) = (Number(count.Groups[1].Value), Number(count.Groups[2].Value));
+        var (shown, total) = CountWords();
         if (shown < 20 || shown < total * 0.6)
         {
             throw new StartTestException(
                 $"Expected at least 20 words and 60 % of them emphasised. Actual: {shown} of {total}.");
         }
+    }
+
+    private (int Shown, int Total) CountWords()
+    {
+        var count = WordCount().Match(app.PageStatus);
+        return (Number(count.Groups[1].Value), Number(count.Groups[2].Value));
 
         static int Number(string text) => int.TryParse(text, CultureInfo.InvariantCulture, out var value) ? value : 0;
     }
@@ -446,7 +454,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             $"Measured: at rest for {time.TotalSeconds:0} s, the app uses {(app.ProcessorTime - app0) / time:P1} of one processor, {name} {(target.ProcessorTime - target0) / time:P1}."));
     }
 
-    /// <summary>A setting has to change the text at once, and the way back has to lead to the same picture.</summary>
+    /// <summary>
+    /// Every setting has to change the text at once, more length and weight must not lead to fewer emphasised words, and
+    /// the way back has to lead to the same picture.
+    /// </summary>
     private void CheckSetting(Picture with, NativeRect text)
     {
         // The window has moved since the place of the text was asked.
@@ -456,20 +467,73 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             text.Top - with.Top + here.Top,
             text.Right - with.Left + here.Left,
             text.Bottom - with.Top + here.Top);
+        var (words, _) = CountWords();
+        var before = Part(with, text);
         try
         {
-            app.SetPercent(100);
-            TakePicture(
-                "setting-100",
-                picture => IsBolder(Part(picture, place), Part(with, text)),
-                picture => "expected bolder text than with 40 %; " + DescribeInk(Part(picture, place), Part(with, text)));
+            foreach (var percent in new[] { 60, 80, 100 })
+            {
+                Change($"length {percent} %, weight Bold", () => app.SetPercent(percent), words);
+                before = Part(
+                    TakePicture(
+                        $"setting-{percent}",
+                        picture => IsBolder(Part(picture, place), before),
+                        picture => "expected bolder text than with the length before; " + DescribeInk(Part(picture, place), before)),
+                    place);
+            }
+
+            // Not every font has a heavier face, so this need not look different. It must not cost words, though.
+            Change("length 100 %, weight Black", () => app.ChooseWeight("Black"), words);
+            TakePicture("setting-100-black");
         }
         finally
         {
+            app.ChooseWeight("Bold");
             app.SetPercent(40);
+            BringToFront();
         }
 
         TakePicture("setting-40", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+        LogSetting("length 40 %, weight Bold");
+    }
+
+    /// <summary>
+    /// Changes a setting and waits until the app has read the uncovered window again. Using the settings window can bring
+    /// it to the front, where it covers the text; the app then rightly leaves out the lines below it.
+    /// </summary>
+    private void Change(string setting, Action change, int minimumWords)
+    {
+        var before = CountCaptures();
+        change();
+        if (GetVisibleWindowsAbove(_window).Contains(app.SettingsHandle))
+        {
+            log.Write($"Measured: {setting}: the settings window came above the target; the target is brought to the front again.");
+        }
+
+        BringToFront();
+        app.WaitUntil(
+            $"the app has applied {setting}",
+            StepLimit,
+            () => CountCaptures() > before
+                && app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
+                && app.GetDetail("covering windows") == "none",
+            () => $"{app.DescribePageStatus()}, captures {before} before and {CountCaptures()} now, covering windows {app.GetDetail("covering windows")}, covering window {app.GetDetail("covering window")}");
+        LogSetting(setting);
+        var (shown, _) = CountWords();
+        if (shown < minimumWords)
+        {
+            throw new StartTestException(
+                $"Expected with {setting}: at least as many words as with 40 %, {minimumWords}. Actual: {shown}; not emphasised: {app.GetDetail("not emphasised")}.");
+        }
+    }
+
+    private int CountCaptures() =>
+        int.TryParse(app.GetDetail("captures"), CultureInfo.InvariantCulture, out var count) ? count : 0;
+
+    private void LogSetting(string setting)
+    {
+        var (shown, total) = CountWords();
+        log.Write($"Measured: {setting}: {shown} of {total} words; not emphasised: {app.GetDetail("not emphasised")}.");
     }
 
     /// <summary>The emphasis has to move on to the window in front, and back.</summary>

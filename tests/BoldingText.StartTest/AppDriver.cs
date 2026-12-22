@@ -82,14 +82,23 @@ internal sealed class AppDriver : IDisposable
     public void SetPercent(int percent) =>
         ((RangeValuePattern)Setting("PercentSlider").GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(percent);
 
-    /// <summary>Chooses the key of the shortcut as with a screen reader: open the list, select, close it.</summary>
-    public void ChooseShortcutKey(string key)
+    public void ChooseShortcutKey(string key) => Choose("KeyBox", key);
+
+    /// <param name="name">SemiBold, Bold or Black.</param>
+    public void ChooseWeight(string name) => Choose("WeightBox", name);
+
+    /// <summary>A fact from the app's report about its last capture; "unknown" if it is not there.</summary>
+    public string GetDetail(string name) => PageDetails.Split('\n')
+        .FirstOrDefault(line => line.StartsWith(name + ": ", StringComparison.Ordinal))?[(name.Length + 2)..].Trim() ?? "unknown";
+
+    /// <summary>Chooses from a list as with a screen reader: open the list, select, close it.</summary>
+    private void Choose(string automationId, string key)
     {
-        var box = Setting("KeyBox");
+        var box = Setting(automationId);
         var list = (ExpandCollapsePattern)box.GetCurrentPattern(ExpandCollapsePattern.Pattern);
         list.Expand();
         AutomationElement? item = null;
-        WaitUntil($"the list of keys has {key}", TimeSpan.FromSeconds(5), () =>
+        WaitUntil($"the list has {key}", TimeSpan.FromSeconds(5), () =>
             (item = box.FindFirst(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
                 new PropertyCondition(AutomationElement.NameProperty, key)))) is not null);
@@ -147,6 +156,8 @@ internal sealed class AppDriver : IDisposable
     public void ReleaseFromFront() => NativeMethods.ReleaseFromFront(_window);
 
     public nint Window => _window;
+
+    public nint SettingsHandle => _settingsWindow;
 
     /// <summary>What the app says about other programs' windows.</summary>
     public string PageStatus => FindSetting("EffectStatus")?.Current.Name ?? string.Empty;
