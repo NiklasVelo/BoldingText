@@ -36,6 +36,10 @@ internal static class TestPage
     /// <summary>A few lines for a small window.</summary>
     public static string ShortText { get; } = string.Join(Environment.NewLine, Sentences.Select(text => text[..40]));
 
+    /// <summary>Several sentences in one paragraph.</summary>
+    public static string GetParagraph(int first, int count) =>
+        string.Join(' ', Enumerable.Range(first, count).Select(i => Sentences[i % Sentences.Length]));
+
     public static string WriteTextFile(string folder)
     {
         var path = Path.Combine(folder, "harbour.txt");
@@ -45,8 +49,7 @@ internal static class TestPage
 
     public static string WriteWebPage(string folder)
     {
-        string Paragraph(int first, int count) => string.Join(' ', Enumerable.Range(first, count).Select(i => Sentences[i % Sentences.Length]));
-        var rest = string.Concat(Enumerable.Range(0, 600).Select(i => $"<p>{Paragraph(i, 5)}</p>\n"));
+        var rest = string.Concat(Enumerable.Range(0, 600).Select(i => $"<p>{GetParagraph(i, 5)}</p>\n"));
         var path = Path.Combine(folder, "harbour.html");
         File.WriteAllText(path, $$"""
             <!DOCTYPE html>
@@ -67,10 +70,10 @@ internal static class TestPage
             </head>
             <body>
             <h1>The harbour before sunrise</h1>
-            <p id="plain">{{Paragraph(0, 4)}}</p>
-            <p id="serif">{{Paragraph(3, 3)}} A <a href="#end">link inside</a> and <em>some words</em> too.</p>
-            <p id="dark">{{Paragraph(1, 2)}}</p>
-            <p id="gradient">{{Paragraph(5, 1)}}</p>
+            <p id="plain">{{GetParagraph(0, 4)}}</p>
+            <p id="serif">{{GetParagraph(3, 3)}} A <a href="#end">link inside</a> and <em>some words</em> too.</p>
+            <p id="dark">{{GetParagraph(1, 2)}}</p>
+            <p id="gradient">{{GetParagraph(5, 1)}}</p>
             <form>
               <label for="user">User name</label> <input id="user" value="Jane Example">
               <label for="secret">Password</label> <input id="secret" type="password" value="{{Secret}}">
@@ -82,9 +85,9 @@ internal static class TestPage
               document.addEventListener("keydown", event => {
                 if (event.key === "n") {
                   const plain = document.getElementById("plain");
-                  plain.textContent = "{{Paragraph(4, 4)}}";
+                  plain.textContent = "{{GetParagraph(4, 4)}}";
                   const added = document.createElement("p");
-                  added.textContent = "{{Paragraph(2, 2)}}";
+                  added.textContent = "{{GetParagraph(2, 2)}}";
                   plain.after(added);
                 }
               });

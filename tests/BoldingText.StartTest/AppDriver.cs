@@ -179,6 +179,29 @@ internal sealed class AppDriver : IDisposable
             : throw new StartTestException($"Expected one overlay window, found {found.Count}.");
     }
 
+    /// <summary>Presses the shortcut for an area and draws it with the mouse.</summary>
+    public void SelectRegion(NativeRect area)
+    {
+        PressRegionShortcut();
+        WaitUntil("the app lets the user draw an area", TimeSpan.FromSeconds(5), IsSelectingRegion);
+        Drag(area);
+        WaitUntil("drawing the area is over", TimeSpan.FromSeconds(5), () => !IsSelectingRegion());
+    }
+
+    /// <summary>Ctrl+Shift+F10: draws an area, or lifts it.</summary>
+    public static void PressRegionShortcut() => PressKeys(0x11, 0x10, 0x79);
+
+    /// <summary>After a failure, a selected area would keep everything later from working.</summary>
+    public void LiftRegion()
+    {
+        if (IsSelectingRegion() || PageStatus.Contains("selected area", StringComparison.Ordinal))
+        {
+            PressRegionShortcut();
+        }
+    }
+
+    private bool IsSelectingRegion() => GetVisibleWindows(_process.Id).Exists(window => GetTitle(window) == "Choose an area");
+
     public void WaitForPageStatus(string start, TimeSpan timeout) => WaitUntil(
         $"the app says \"{start}\" about the window",
         timeout,

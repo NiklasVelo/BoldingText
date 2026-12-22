@@ -78,6 +78,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
         Step("moving", () => CheckMove(with));
         Step("covering", () => CheckCover(with));
+        Step("partly covered lines", () => CheckPartlyCovered(with));
+        Step("selected area", () => CheckRegion(without, with));
         Step("minimising", () => CheckMinimize(with));
         Step("rest", MeasureRest);
         Step("another setting", () => CheckSetting(with, text));
@@ -166,6 +168,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             Restore(_window);
         }
 
+        app.LiftRegion();
         BringToFront();
         if (app.FindPageOverlay() == 0)
         {
@@ -430,6 +433,103 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         BringToFront();
         TakePicture("5-in-front-again", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
+    }
+
+    /// <summary>
+    /// Another window covers half of the lines, first on the right and then on the left. The other half has to be
+    /// emphasised, and the pixels of the covering window must not change.
+    /// </summary>
+    private void CheckPartlyCovered(Picture with)
+    {
+        const int width = 560;
+        const int height = 420;
+        foreach (var side in new[] { "right", "left" })
+        {
+            var here = GetVisibleBounds(_window);
+            var text = new NativeRect(
+                here.Left + _text.Left, here.Top + _text.Top, here.Left + _text.Right, here.Top + _text.Bottom);
+            var middle = (text.Left + text.Right) / 2;
+            SwitchOff();
+            SetBounds(app.Window, side == "right" ? middle : middle - width, text.Top - 20, width, height);
+            Raise(app.Window);
+            var without = TakePicture($"covered-{side}-without");
+            SwitchOn(StepLimit);
+
+            var cover = GetBounds(app.Window);
+            var bottom = Math.Min(text.Bottom, cover.Bottom);
+            var visible = side == "right"
+                ? text with { Right = cover.Left - 4, Bottom = bottom }
+                : text with { Left = cover.Right + 4, Bottom = bottom };
+            var covered = TakePicture(
+                $"covered-{side}-with",
+                picture => IsBolder(Part(picture, visible), Part(without, visible)),
+                picture => "expected bolder text beside the covering window; "
+                    + DescribeInk(Part(picture, visible), Part(without, visible))
+                    + $"; not emphasised: {app.GetDetail("not emphasised")}");
+            var (shown, total) = CountWords();
+            log.Write($"Measured: half covered on the {side}: {shown} of {total} words; not emphasised: "
+                + $"{app.GetDetail("not emphasised")}; beside the window, {DescribeInk(Part(covered, visible), Part(without, visible))}.");
+
+            // What the covering window draws itself, as far as it lies in the picture.
+            var own = GetVisibleBounds(app.Window);
+            var above = new NativeRect(
+                Math.Max(own.Left, here.Left), Math.Max(own.Top, here.Top), Math.Min(own.Right, here.Right), Math.Min(own.Bottom, here.Bottom));
+            var changed = Part(covered, above).DifferenceTo(Part(without, above));
+            if (changed > 0)
+            {
+                throw new StartTestException(FormattableString.Invariant(
+                    $"Expected: nothing is drawn on the window that covers the text on the {side}. Actual: {changed:P3} of its pixels differ."));
+            }
+
+            BringToFront();
+        }
+
+        TakePicture("uncovered", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+        CheckOverlay();
+    }
+
+    /// <summary>
+    /// Draws an area over the upper left quarter of the text: only there, words may be emphasised. Lifted again,
+    /// everything has to be as before.
+    /// </summary>
+    private void CheckRegion(Picture without, Picture with)
+    {
+        var here = GetVisibleBounds(_window);
+        var inside = _text with { Right = (_text.Left + _text.Right) / 2, Bottom = (_text.Top + _text.Bottom) / 2 };
+        app.SelectRegion(new NativeRect(
+            here.Left + inside.Left - 4, here.Top + inside.Top - 4, here.Left + inside.Right, here.Top + inside.Bottom));
+        app.WaitUntil(
+            "only the selected area is emphasised",
+            StepLimit,
+            () => app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
+                && app.PageStatus.Contains("Only in the selected area", StringComparison.Ordinal),
+            app.DescribePageStatus);
+        app.WaitUntil("the window is active again", StepLimit, () => GetForegroundWindow() == _window, AppDriver.DescribeFront);
+
+        // All pictures have the same size, so the same place in each is the same text.
+        var right = _text with { Left = inside.Right + 1, Bottom = inside.Bottom };
+        var below = _text with { Top = inside.Bottom + 1 };
+        var picture = TakePicture(
+            "area",
+            picture => IsBolder(Cut(picture, inside), Cut(without, inside)),
+            picture => "expected bolder text in the area; " + DescribeInk(Cut(picture, inside), Cut(without, inside)));
+        var (shown, total) = CountWords();
+        var outside = Math.Max(
+            Cut(picture, right).DifferenceTo(Cut(without, right)), Cut(picture, below).DifferenceTo(Cut(without, below)));
+        log.Write(FormattableString.Invariant(
+            $"Measured: in the selected area, {shown} of {total} words; {DescribeInk(Cut(picture, inside), Cut(without, inside))}; outside of it, {outside:P3} of the pixels differ."));
+        if (outside >= 0.0005)
+        {
+            throw new StartTestException(FormattableString.Invariant(
+                $"Expected: outside of the selected area the text stays as it is. Actual: {outside:P3} of the pixels differ."));
+        }
+
+        AppDriver.PressRegionShortcut();
+        TakePicture("area-lifted", now => now.DifferenceTo(with) < ClearChange, now => DescribeSame(now, with));
+        CheckOverlay();
+
+        static Picture Cut(Picture whole, NativeRect area) =>
+            whole.Crop(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top);
     }
 
     private void CheckMinimize(Picture with)

@@ -47,6 +47,32 @@ public class LogReportTests
         Summarize("  1.00 s  --- one ---\n  1.00 s  FAILED: GAP: no program.\n  1.10 s  RESULT: GAP\n  2.00 s  --- two ---\n  2.00 s  RESULT: PASSED")[0].Title);
 
     [Fact]
+    public void What_could_not_be_tested_is_a_warning_and_never_passed()
+    {
+        var all = Summarize("""
+              1.00 s  --- one ---
+              2.00 s  OK: a step.
+              2.10 s  NOT RUN: no language pack.
+              2.20 s  RESULT: NOT RUN
+              3.00 s  --- two ---
+              3.10 s  NOT RUN: something else.
+              3.20 s  RESULT: PASSED
+            """);
+
+        Assert.Equal(["Start test: one: NOT RUN", "Start test: two: NOT RUN"], all.Select(item => item.Title));
+        Assert.All(all, item => Assert.Equal(AnnotationLevel.Warning, item.Level));
+        Assert.Equal("NOT RUN: no language pack.\n1 other steps passed.", all[0].Message);
+    }
+
+    [Fact]
+    public void A_failure_counts_more_than_what_was_not_run()
+    {
+        var item = Summarize("  1.00 s  --- one ---\n  2.00 s  NOT RUN: no language\n  3.00 s  FAILED: check\n  3.00 s  RESULT: NOT RUN")[0];
+        Assert.Equal((AnnotationLevel.Error, "Start test: one: FAILED"), (item.Level, item.Title));
+        Assert.Contains("NOT RUN: no language", item.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Reports_a_part_that_never_ended_and_those_that_never_ran()
     {
         var all = Summarize("  1.00 s  --- one ---\n  2.00 s  OK: a step.\n  9.00 s  half a li");

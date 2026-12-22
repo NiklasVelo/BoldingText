@@ -214,6 +214,21 @@ internal static class NativeMethods
         Send([Mouse(MouseLeftDown), Mouse(MouseLeftUp)]);
     }
 
+    /// <summary>Draws a rectangle with the left mouse button held down, at the speed of a person.</summary>
+    public static void Drag(NativeRect area)
+    {
+        const int pause = 80;
+        MovePointer(area.Left, area.Top);
+        Thread.Sleep(pause);
+        Send([Mouse(MouseLeftDown)]);
+        Thread.Sleep(pause);
+        MovePointer((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
+        Thread.Sleep(pause);
+        MovePointer(area.Right, area.Bottom);
+        Thread.Sleep(pause);
+        Send([Mouse(MouseLeftUp)]);
+    }
+
     /// <summary>Copies a part of the screen as it is shown, including transparent windows.</summary>
     public static Picture Capture(NativeRect area)
     {
