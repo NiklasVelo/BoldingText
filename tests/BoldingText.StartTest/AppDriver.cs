@@ -197,8 +197,20 @@ internal sealed class AppDriver : IDisposable
         if (IsSelectingRegion() || PageStatus.Contains("selected area", StringComparison.Ordinal))
         {
             PressRegionShortcut();
+            Thread.Sleep(500);
+            if (IsSelectingRegion())
+            {
+                // Another window is in front, which has no area to lift.
+                PressRegionShortcut();
+            }
         }
     }
+
+    /// <summary>The message the app shows on the screen now; empty if there is none.</summary>
+    public static string FindNotice() => AutomationElement.RootElement
+        .FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"))?
+        .FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "NoticeText"))?
+        .Current.Name ?? string.Empty;
 
     private bool IsSelectingRegion() => GetVisibleWindows(_process.Id).Exists(window => GetTitle(window) == "Choose an area");
 

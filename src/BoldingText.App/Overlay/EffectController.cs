@@ -23,8 +23,14 @@ internal sealed class EffectController : IDisposable
 
     private RegionSelector? _selector;
 
-    /// <summary>The only part of the screen with emphasis, or null. Not kept when the app ends.</summary>
-    private PixelRect? _region;
+    /// <summary>
+    /// The only part of its window with emphasis, or null. Other windows are emphasised as a whole. Not kept when the app
+    /// ends.
+    /// </summary>
+    private WindowRegion? _region;
+
+    /// <summary>The windows for which the user has been told that passwords cannot be recognised in them.</summary>
+    private readonly HashSet<WindowId> _hinted = [];
 
     /// <summary>The window of another program that was in front last, for switching on from the menu.</summary>
     private nint _lastUsable;
@@ -36,7 +42,7 @@ internal sealed class EffectController : IDisposable
         _settled.Tick += (_, _) => MoveToFrontWindow();
         _watcher = new ForegroundWatcher(OnFrontChanged);
         OnFrontChanged();
-        Status = PageOverlayMessages.For(PageOverlayStatus.Off, settings.Shortcut);
+        Status = PageOverlayMessages.For(PageOverlayStatus.Off, settings);
     }
 
     /// <summary><see cref="IsEnabled"/>, <see cref="Status"/> or <see cref="Details"/> has changed.</summary>
@@ -52,12 +58,14 @@ internal sealed class EffectController : IDisposable
     /// <summary>Numbers about the last capture, for finding problems. Holds no text from the screen.</summary>
     public string Details { get; private set; } = string.Empty;
 
-    public bool HasRegion => _region is not null;
+    /// <summary>Whether there is an area in the window the user works in.</summary>
+    public bool HasRegion => _region is { } region && region.Window.Handle == FindWindowForRegion();
 
     /// <summary>What the shortcut for an area does: draw one, stop drawing, or lift it.</summary>
     public void ToggleRegion()
     {
         NoticeWindow.CloseCurrent();
+        ForgetClosedWindows();
         switch (RegionDecision.Decide(_selector is not null, HasRegion))
         {
             case RegionAction.Cancel:
@@ -65,8 +73,8 @@ internal sealed class EffectController : IDisposable
                 break;
 
             case RegionAction.Lift:
-                SetRegion(null);
-                if (!IsEnabled)
+                LiftRegion();
+                if (_overlay is null)
                 {
                     // Otherwise nothing would show that the shortcut has done something.
                     NoticeWindow.Show("The selected area is lifted.", null);
@@ -162,10 +170,27 @@ internal sealed class EffectController : IDisposable
         NoticeWindow.CloseCurrent();
     }
 
+    /// <summary>
+    /// The window an area is drawn in: the emphasised one while the user is in it, in a dialog of it, or in the app itself.
+    /// </summary>
+    private nint FindWindowForRegion()
+    {
+        var front = NativeMethods.DescribeFront();
+        return _overlay is { } overlay && !FollowDecision.ShouldMoveTo(isEnabled: true, front, overlay.Window) ? overlay.Window
+            : front.IsUsable ? front.Handle
+            : _lastUsable;
+    }
+
     private void SelectRegion()
     {
         var front = NativeMethods.DescribeFront();
-        var window = front.IsUsable ? front.Handle : _lastUsable;
+        var window = FindWindowForRegion();
+        if (NativeMethods.GetId(window) is not { } id || !NativeMethods.IsShown(window))
+        {
+            NoticeWindow.Show(PageOverlayMessages.For(PageOverlayStatus.NoWindow, _settings), null);
+            return;
+        }
+
         _selector = new RegionSelector();
         _selector.Finished += region =>
         {
@@ -178,46 +203,60 @@ internal sealed class EffectController : IDisposable
                 NativeMethods.SetForegroundWindow(front.Handle);
             }
 
-            if (region is not null)
+            if (region is { } bounds)
             {
-                SetRegion(region);
-                StartInRegion(window);
+                _region = new WindowRegion(id, bounds);
+                StartInRegion(_region);
+                Changed?.Invoke(this, EventArgs.Empty);
             }
         };
         _selector.Show();
         _selector.Activate();
     }
 
-    private void SetRegion(PixelRect? region)
+    private void LiftRegion()
     {
-        _region = region;
-        _overlay?.SetRegion(region);
+        if (_overlay is { } overlay && overlay.Window == _region?.Window.Handle)
+        {
+            overlay.SetRegion(null);
+        }
+
+        _region = null;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Whoever chooses an area wants to see the emphasis there.</summary>
-    private async void StartInRegion(nint window)
+    /// <summary>An area is over with its window. A new window can get the same number.</summary>
+    private void ForgetClosedWindows()
     {
-        if (IsEnabled && _overlay is not null)
+        _hinted.RemoveWhere(id => NativeMethods.GetId(id.Handle) != id);
+        if (_region is { } region && NativeMethods.GetId(region.Window.Handle) != region.Window)
         {
+            _region = null;
+        }
+    }
+
+    /// <summary>Whoever chooses an area wants to see the emphasis there.</summary>
+    private async void StartInRegion(WindowRegion region)
+    {
+        var window = region.Window.Handle;
+        if (_overlay is { } overlay && overlay.Window == window)
+        {
+            overlay.SetRegion(region.Bounds);
             return;
         }
 
         // The dimmed screen must be gone before a picture is taken.
         await Task.Delay(100);
-        if (_region is null || _overlay is not null)
+        if (!ReferenceEquals(region, _region) || _overlay?.Window == window)
         {
+            // Lifted, or the emphasis has moved there by itself and has taken the area along.
             return;
         }
 
-        IsEnabled = true;
-        if (window != 0 && NativeMethods.IsWindow(window) && NativeMethods.IsShown(window))
+        if (NativeMethods.GetId(window) == region.Window && NativeMethods.IsShown(window))
         {
+            IsEnabled = true;
             Start(window, isExplicit: true);
-        }
-        else
-        {
-            Report(PageOverlayStatus.Waiting);
         }
     }
 
@@ -227,6 +266,13 @@ internal sealed class EffectController : IDisposable
         if (front.IsUsable)
         {
             _lastUsable = front.Handle;
+        }
+
+        if (_region is not null)
+        {
+            // The menu says whether the window in front has an area.
+            ForgetClosedWindows();
+            Changed?.Invoke(this, EventArgs.Empty);
         }
 
         // Starts again with every change.
@@ -247,7 +293,17 @@ internal sealed class EffectController : IDisposable
     private void Start(nint window, bool isExplicit)
     {
         Stop();
-        _overlay = new PageOverlay(window, _settings, _region, isExplicit);
+        ForgetClosedWindows();
+        var id = NativeMethods.GetId(window);
+        _overlay = new PageOverlay(
+            window, _settings, _region?.For(id), isExplicit, isHinted: id is { } known && _hinted.Contains(known));
+        _overlay.Hinted += (_, _) =>
+        {
+            if (id is { } told)
+            {
+                _hinted.Add(told);
+            }
+        };
         _overlay.StatusChanged += OnStatusChanged;
         _overlay.Ended += OnEnded;
         Report(PageOverlayStatus.Searching);
@@ -292,12 +348,12 @@ internal sealed class EffectController : IDisposable
 
     private void Report(PageOverlayStatus status)
     {
-        Status = PageOverlayMessages.For(status, _settings.Shortcut);
+        Status = PageOverlayMessages.For(status, _settings);
         Details = _overlay?.Diagnosis ?? string.Empty;
         if (_overlay?.Report is { } report && status is PageOverlayStatus.Active or PageOverlayStatus.NothingMatched)
         {
             Status += $" {report.Shown} of {report.Total} words."
-                + (HasRegion ? $" Only in the selected area; {_settings.RegionShortcut} lifts it." : string.Empty);
+                + (_overlay.HasRegion ? $" Only in the selected area; {_settings.RegionShortcut} lifts it." : string.Empty);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);

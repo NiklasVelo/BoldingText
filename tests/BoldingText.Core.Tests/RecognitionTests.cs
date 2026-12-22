@@ -37,7 +37,9 @@ public class SurfaceMapTests
     {
         public bool IsOffscreen { get; init; }
 
-        public SurfaceNode Node => new(Kind, IsPassword, IsOffscreen, Bounds);
+        public bool HasFailed { get; init; }
+
+        public SurfaceNode Node => new(Kind, IsPassword, IsOffscreen, Bounds) { HasFailed = HasFailed };
     }
 
     private static SurfaceMap Collect(params Element[] children) => CollectFrom(null, children);
@@ -80,6 +82,69 @@ public class SurfaceMapTests
         Assert.False(CollectFrom(false).MayReadAnything);
         Assert.False(Collect(new Element(SurfaceKind.Container, null, View)).MayReadAnything);
         Assert.False(Collect(new Element(SurfaceKind.Container, null, View, new Element(SurfaceKind.Container, null, View))).MayReadAnything);
+    }
+
+    [Fact]
+    public void A_window_without_any_description_can_be_opened_for_an_area()
+    {
+        var area = new PixelRect(0, 0, 300, 100);
+        var pane = new Element(SurfaceKind.Container, null, View);
+        foreach (var silent in new[] { Collect(), CollectFrom(false), Collect(pane), Collect(pane with { Children = [pane] }) })
+        {
+            Assert.True(silent.SaysNothing);
+            var open = silent.Open(area);
+            Assert.True(open.MayReadAnything);
+            Assert.True(open.Allows(new PixelRect(20, 12, 50, 15)));
+            Assert.False(open.Allows(new PixelRect(20, 150, 50, 15))); // Outside of the area.
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)] // An input field without a clear answer.
+    public void Known_fields_stay_out_of_an_opened_area(bool? isPassword)
+    {
+        var map = Collect(new Element(SurfaceKind.Container, null, View), Password with { IsPassword = isPassword });
+        Assert.True(map.SaysNothing);
+        var open = map.Open(View);
+        Assert.True(open.Allows(new PixelRect(20, 12, 50, 15)));
+        Assert.False(open.Allows(new PixelRect(20, 52, 50, 15)));
+        Assert.False(open.Allows(new PixelRect(20, 31, 50, 20))); // Reaches into the field.
+        Assert.Equal(isPassword == true, open.HasPassword);
+    }
+
+    [Fact]
+    public void A_description_an_error_or_a_field_without_a_place_is_not_silence()
+    {
+        var pane = new Element(SurfaceKind.Container, null, View);
+        SurfaceMap[] maps =
+        [
+            Collect(Label),
+            Collect(pane, Label),
+            Collect(new Element(SurfaceKind.Container, false, View)),
+            Collect(pane with { HasFailed = true }),
+            Collect(pane with { HasFailed = true, Children = [pane] }),
+            Collect(pane, Password with { Bounds = default }),
+            Collect([.. Enumerable.Repeat(pane, SurfaceMap.MaximumElements + 1)]),
+        ];
+        Assert.All(maps, map =>
+        {
+            Assert.False(map.SaysNothing);
+            Assert.Throws<InvalidOperationException>(() => map.Open(View));
+        });
+    }
+
+    [Fact]
+    public void Notices_that_a_silent_window_begins_to_answer_or_fails()
+    {
+        var pane = new Element(SurfaceKind.Container, null, View);
+        Assert.True(Collect(pane).Matches(Collect(pane)));
+        Assert.False(Collect(pane).Matches(Collect(pane, Label)));
+        Assert.False(Collect(pane).Matches(Collect(pane, Password)));
+        Assert.False(Collect(pane).Matches(Collect(pane with { HasFailed = true })));
+
+        // The same place, but now it is known to be a field.
+        Assert.False(Collect(pane).Matches(Collect(pane with { Kind = SurfaceKind.Input })));
     }
 
     [Fact]
@@ -155,6 +220,58 @@ public class SurfaceMapTests
         Assert.True(before.Matches(Collect(Label)));
         Assert.False(before.Matches(Collect(Label, Password)));
         Assert.False(Collect(Label, Password).Matches(Collect(Label, Password with { Bounds = Password.Bounds.Offset(0, 9) })));
+    }
+}
+
+public class SilenceDecisionTests
+{
+    private static readonly PixelRect View = new(0, 0, 400, 300);
+    private static readonly SurfaceMap Silent = new([], [View], false, true);
+    private static readonly SurfaceMap Described = new([View], [], false, true);
+
+    private static SilenceAccess Decide(
+        SurfaceMap? map,
+        bool hasArea = true,
+        bool isHinted = true,
+        bool isAskable = true,
+        bool isAnswering = true,
+        bool hasSharedText = false,
+        string windowClass = "Any") =>
+        SilenceDecision.Decide(map, isAskable, isAnswering, hasSharedText, windowClass, hasArea, isHinted);
+
+    [Fact]
+    public void A_silent_window_is_read_only_in_an_area_and_after_the_hint()
+    {
+        Assert.Equal(SilenceAccess.OnlyInArea, Decide(Silent, hasArea: false, isHinted: false));
+        Assert.Equal(SilenceAccess.OnlyInArea, Decide(Silent, hasArea: false, isHinted: true));
+        Assert.Equal(SilenceAccess.HintFirst, Decide(Silent, isHinted: false));
+        Assert.Equal(SilenceAccess.Open, Decide(Silent));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void What_a_window_describes_counts_with_and_without_an_area(bool hasArea, bool isHinted) =>
+        Assert.Equal(SilenceAccess.AsDescribed, Decide(Described, hasArea, isHinted));
+
+    [Fact]
+    public void Failed_questions_are_never_taken_for_silence()
+    {
+        Assert.Equal(SilenceAccess.Unclear, Decide(null)); // Asking ended with an error.
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent with { HasFailed = true }));
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent with { IsCertain = false }));
+        Assert.Equal(SilenceAccess.Unclear, Decide(Described with { IsCertain = false }));
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent, isAskable: false)); // Runs as administrator.
+        Assert.Equal(SilenceAccess.NotAnswering, Decide(Silent, isAnswering: false));
+    }
+
+    [Fact]
+    public void Programs_that_usually_answer_are_never_taken_for_silent()
+    {
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent, hasSharedText: true));
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent, windowClass: "Chrome_WidgetWin_1"));
+        Assert.Equal(SilenceAccess.Unclear, Decide(Silent, windowClass: "MozillaWindowClass"));
     }
 }
 
@@ -347,6 +464,23 @@ public class RecognitionPictureTests
     }
 
     [Fact]
+    public void In_an_opened_area_recognition_sees_everything_but_the_known_field()
+    {
+        var (text, secret) = (new PixelRect(60, 40, 5, 5), new PixelRect(95, 40, 5, 5));
+        var silent = new SurfaceMap([], [Page], true, true) { Fields = [secret.Grow(2)] };
+        Assert.True(Has(Show(text, silent.Open(Page)), Ink));
+        Assert.False(Has(Show(secret, silent.Open(Page)), Ink));
+        Assert.False(Has(Show(text, silent), Ink)); // Not opened.
+
+        static RecognitionPicture Show(PixelRect spot, SurfaceMap map)
+        {
+            var canvas = new Canvas(Page, Paper);
+            canvas.Fill(spot, Ink);
+            return RecognitionPicture.Create(canvas.ToImage(), map, [], 10000);
+        }
+    }
+
+    [Fact]
     public void Leads_back_to_the_screen()
     {
         var picture = RecognitionPicture.Create(new Canvas(Page, Paper).ToImage(), new SurfaceMap([Page], [], false, true), [], 10000);
@@ -432,6 +566,17 @@ public class RegionTests
     {
         Assert.Null(Regions.ScreenRegion.FromDrag(5, 5, 5, 5));
         Assert.Null(Regions.ScreenRegion.FromDrag(5, 5, 500, 9));
+    }
+
+    [Fact]
+    public void Counts_only_for_the_window_it_was_drawn_in()
+    {
+        var bounds = new PixelRect(0, 0, 100, 50);
+        var region = new Regions.WindowRegion(new Regions.WindowId(7, 100), bounds);
+        Assert.Equal(bounds, region.For(new Regions.WindowId(7, 100)));
+        Assert.Null(region.For(new Regions.WindowId(8, 100))); // Another window of the same program.
+        Assert.Null(region.For(new Regions.WindowId(7, 200))); // A new window with the number of the closed one.
+        Assert.Null(region.For(null));
     }
 
     [Theory]

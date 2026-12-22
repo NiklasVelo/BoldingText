@@ -42,7 +42,7 @@ public static class RecognitionDecision
         missingFor >= (PreparesLate(windowClass) ? BrowserDelay : Delay);
 
     /// <summary>Chromium, and with it many programs that are made of web pages, and Firefox.</summary>
-    private static bool PreparesLate(string windowClass)
+    internal static bool PreparesLate(string windowClass)
     {
         ArgumentNullException.ThrowIfNull(windowClass);
         return windowClass.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)

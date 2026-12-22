@@ -50,22 +50,42 @@ internal sealed class OwnWindow : IDisposable
     /// <summary>Runs something on the thread of the window, such as changing its text.</summary>
     public void Invoke(Action action) => _dispatcher.Invoke(action);
 
+    /// <summary>Lets the window stop answering for a while, as a busy program does. Does not wait.</summary>
+    public void Hang(TimeSpan duration) => _dispatcher.BeginInvoke(() => Thread.Sleep(duration));
+
     public void Dispose() => _dispatcher.InvokeShutdown();
 }
 
 /// <summary>Draws text without telling anybody about it, as games and remote desktops do.</summary>
-internal sealed class SilentText : FrameworkElement
+internal sealed class SilentText(string text, double size, double width, double height) : FrameworkElement
 {
-    protected override Size MeasureOverride(Size availableSize) => new(400, 120);
+    /// <summary>Its place on the screen in physical pixels. Only for the thread of its window.</summary>
+    public NativeMethods.NativeRect Place
+    {
+        get
+        {
+            var (start, end) = (PointToScreen(default), PointToScreen(new Point(ActualWidth, ActualHeight)));
+            return new NativeMethods.NativeRect((int)start.X, (int)start.Y, (int)end.X, (int)end.Y);
+        }
+    }
 
-    protected override void OnRender(DrawingContext drawingContext) => drawingContext.DrawText(
-        new FormattedText(
-            TestPage.ShortText,
-            CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight,
-            new Typeface("Segoe UI"),
-            16,
-            Brushes.Black,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip),
-        new Point(0, 0));
+    protected override Size MeasureOverride(Size availableSize) => new(width, height);
+
+    protected override void OnRender(DrawingContext drawingContext)
+    {
+        drawingContext.DrawRectangle(Brushes.White, null, new Rect(RenderSize));
+        drawingContext.DrawText(
+            new FormattedText(
+                text,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"),
+                size,
+                Brushes.Black,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip)
+            {
+                MaxTextWidth = width - 16,
+            },
+            new Point(8, 4));
+    }
 }

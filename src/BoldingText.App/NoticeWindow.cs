@@ -19,10 +19,11 @@ internal sealed class NoticeWindow : Window
     private static NoticeWindow? _current;
 
     private readonly TextBlock _text;
-    private readonly DispatcherTimer _timer = new() { Interval = Duration };
+    private readonly DispatcherTimer _timer;
 
-    private NoticeWindow(string message)
+    private NoticeWindow(string message, TimeSpan duration, Action? read)
     {
+        _timer = new DispatcherTimer { Interval = duration };
         Title = ProductInfo.DisplayName;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -53,15 +54,26 @@ internal sealed class NoticeWindow : Window
             Padding = new Thickness(16, 10, 16, 10),
             Child = _text,
         };
-        _timer.Tick += (_, _) => Close();
+        _timer.Tick += (_, _) =>
+        {
+            Close();
+            read?.Invoke();
+        };
     }
+
+    /// <summary>Whether it can still be seen.</summary>
+    public bool IsOpen => ReferenceEquals(_current, this);
 
     /// <param name="message">The message. Must not contain text from the screen.</param>
     /// <param name="near">The window it is about, in physical pixels; the primary monitor if null.</param>
-    public static void Show(string message, PixelRect? near)
+    /// <param name="duration">How long it stays; by default long enough for a sentence.</param>
+    /// <param name="read">
+    /// Called when it has been there for all of that time and has gone. Not called if it was closed before.
+    /// </param>
+    public static NoticeWindow Show(string message, PixelRect? near, TimeSpan? duration = null, Action? read = null)
     {
         CloseCurrent();
-        var notice = new NoticeWindow(message);
+        var notice = new NoticeWindow(message, duration ?? Duration, read);
         _current = notice;
         notice.Show();
 
@@ -78,6 +90,7 @@ internal sealed class NoticeWindow : Window
         UIElementAutomationPeer.CreatePeerForElement(notice._text)?
             .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         notice._timer.Start();
+        return notice;
     }
 
     public static void CloseCurrent() => _current?.Close();

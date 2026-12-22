@@ -50,14 +50,19 @@ internal static class SurfaceReader
     private static SurfaceNode Describe(AutomationElement element)
     {
         var type = element.Cached.ControlType;
+
+        // Without the second argument, an element that does not know the property would count as "no password". An error
+        // is thrown here and ends the walk.
+        var answer = element.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true);
         return new SurfaceNode(
             Displays.Contains(type) ? SurfaceKind.Display : Inputs.Contains(type) ? SurfaceKind.Input : SurfaceKind.Container,
-
-            // Without the second argument, an element that does not know the property would count as "no password".
-            element.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) as bool?,
+            answer as bool?,
             element.Cached.IsOffscreen,
             element.Cached.BoundingRectangle is { IsEmpty: false } bounds
                 ? new PixelRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height)
-                : default);
+                : default)
+        {
+            HasFailed = answer is not bool && answer != AutomationElement.NotSupported,
+        };
     }
 }

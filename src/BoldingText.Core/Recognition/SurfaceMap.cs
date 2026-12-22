@@ -21,7 +21,11 @@ public enum SurfaceKind
 /// <param name="IsPassword">Null if there is no clear answer.</param>
 /// <param name="IsOffscreen">Whether the program says that it cannot be seen.</param>
 /// <param name="Bounds">Its place on screen; empty if unknown.</param>
-public readonly record struct SurfaceNode(SurfaceKind Kind, bool? IsPassword, bool IsOffscreen, PixelRect Bounds);
+public readonly record struct SurfaceNode(SurfaceKind Kind, bool? IsPassword, bool IsOffscreen, PixelRect Bounds)
+{
+    /// <summary>Whether asking about passwords went wrong. Not the same as an element that does not know the question.</summary>
+    public bool HasFailed { get; init; }
+}
 
 /// <summary>Which parts of a window a picture may be taken from for text recognition.</summary>
 /// <remarks>
@@ -44,6 +48,26 @@ public sealed record SurfaceMap(
     private const double SafetyMargin = 2;
 
     public bool MayReadAnything => IsCertain && Readable.Count > 0;
+
+    /// <summary>The part of <see cref="Protected"/> that the program has named: password fields and unclear input fields.</summary>
+    public IReadOnlyList<PixelRect> Fields { get; init; } = [];
+
+    /// <summary>Whether asking an element went wrong.</summary>
+    public bool HasFailed { get; init; }
+
+    /// <summary>
+    /// Whether the program has answered, but describes nothing that could be read here. Games and remote desktops do that.
+    /// </summary>
+    public bool SaysNothing => IsCertain && !HasFailed && Readable.Count == 0;
+
+    /// <summary>
+    /// For an area the user has selected in a window that says nothing: everything in it may be read except for the fields
+    /// that are known.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The window does say something, and that counts.</exception>
+    public SurfaceMap Open(PixelRect area) => SaysNothing
+        ? this with { Readable = [area], Protected = Fields }
+        : throw new InvalidOperationException();
 
     /// <summary>Goes through the elements of a window that lie in view.</summary>
     /// <param name="root">The window.</param>
@@ -70,7 +94,8 @@ public sealed record SurfaceMap(
         ArgumentNullException.ThrowIfNull(check);
         var readable = new List<PixelRect>();
         var secret = new List<PixelRect>();
-        var (hasPassword, isCertain, count) = (false, true, 0);
+        var fields = new List<PixelRect>();
+        var (hasPassword, isCertain, hasFailed, count) = (false, true, rootNode.HasFailed, 0);
         foreach (var password in passwords)
         {
             Protect(password with { IsPassword = true });
@@ -112,21 +137,27 @@ public sealed record SurfaceMap(
                 var isInView = child.Bounds.IsEmpty ? !child.IsOffscreen : !child.Bounds.Intersect(view).IsEmpty;
                 if (isInView)
                 {
+                    hasFailed |= child.HasFailed;
                     open.Push((children[i], child));
                 }
             }
         }
 
-        return new SurfaceMap(readable, secret, hasPassword, isCertain);
+        return new SurfaceMap(readable, secret, hasPassword, isCertain) { Fields = fields, HasFailed = hasFailed };
 
         void Protect(SurfaceNode node)
         {
+            var isField = node.IsPassword == true || node.Kind == SurfaceKind.Input;
             hasPassword |= node.IsPassword == true;
             if (!node.Bounds.IsEmpty)
             {
                 Add(secret, node.Bounds.Grow(SafetyMargin));
+                if (isField)
+                {
+                    Add(fields, node.Bounds.Grow(SafetyMargin));
+                }
             }
-            else if (!node.IsOffscreen && (node.IsPassword == true || node.Kind == SurfaceKind.Input))
+            else if (!node.IsOffscreen && isField)
             {
                 isCertain = false;
             }
@@ -146,7 +177,8 @@ public sealed record SurfaceMap(
     public bool Matches(SurfaceMap other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return IsCertain == other.IsCertain && Same(Readable, other.Readable) && Same(Protected, other.Protected);
+        return IsCertain == other.IsCertain && HasFailed == other.HasFailed
+            && Same(Readable, other.Readable) && Same(Protected, other.Protected) && Same(Fields, other.Fields);
 
         static bool Same(IReadOnlyList<PixelRect> first, IReadOnlyList<PixelRect> second) =>
             first.Count == second.Count && first.Zip(second).All(pair => pair.First.IsCloseTo(pair.Second));

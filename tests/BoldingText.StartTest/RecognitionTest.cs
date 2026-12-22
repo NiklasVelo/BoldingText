@@ -11,19 +11,25 @@ using static BoldingText.StartTest.NativeMethods;
 namespace BoldingText.StartTest;
 
 /// <summary>
-/// Uses the app on a window that shows text but does not share it, so that only text recognition helps. A password field
-/// stands among the text.
+/// Uses the app on windows that show text but do not share it, so that only text recognition helps. The first says at least
+/// what its elements are, the second does not even do that. A password field stands among the text in both.
 /// </summary>
 internal sealed partial class RecognitionTest(AppDriver app, string outputFolder, Log log)
 {
     /// <summary>Share of pixels, as for the other programs.</summary>
     private const double ClearChange = 0.005;
 
+    private const string Hint = "Password fields cannot be recognised in this window.";
+    private const string OnlyInArea = "Only in the selected area";
+
     private static readonly TimeSpan StepLimit = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan FirstLimit = TimeSpan.FromSeconds(25);
 
     private static readonly string FirstText = TestPage.GetParagraph(0, 4);
     private static readonly string SecondText = TestPage.GetParagraph(3, 3);
+
+    /// <summary>Where the texts are that UI Automation does not know.</summary>
+    private readonly Dictionary<string, Func<NativeRect>> _places = [];
 
     private nint _window;
 
@@ -63,17 +69,7 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
         log.Write($"Measured: {app.PageStatus}\n{app.PageDetails}");
         if (!IsOn)
         {
-            if (languages is { Length: > 0 })
-            {
-                throw new StartTestException($"Windows can recognise text in {languages}, but the app does not find it.");
-            }
-
-            // That it is said is checked; the rest cannot be.
-            app.WaitForPageStatus("No readable text found in this window.", StepLimit);
-            throw new StartTestException(
-                $"{LogReport.NotRun}: this computer has no language pack with text recognition"
-                + (languages is null ? " (the app says so; asking Windows itself failed)" : string.Empty)
-                + ", so nothing was recognised. The app says so in its message.");
+            EndWithoutLanguage(languages);
         }
 
         CheckWords(FirstText, SecondText);
@@ -92,6 +88,192 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
         CheckRegion(without, with);
         MeasureRest();
         CheckContent(() => window.Invoke(() => first!.Text = TestPage.GetParagraph(2, 4)));
+    }
+
+    /// <summary>
+    /// A window that says nothing about its text, only about a password field, as an old program that draws its text itself.
+    /// It is read only in an area the user selects, and only after a hint.
+    /// </summary>
+    public void RunSilent()
+    {
+        var languages = AskForLanguages();
+        using (var window = OpenSilentWindow())
+        {
+            _window = window.Handle;
+            BringToFront();
+            SetPointer();
+            var without = TakePicture("silent-without");
+            app.SelectRegion(FindSilentArea());
+            app.WaitUntil(
+                "the app gives a hint before it reads the area, or says why it cannot",
+                FirstLimit,
+                () => IsHinting || app.PageStatus.Contains("language pack", StringComparison.Ordinal),
+                app.DescribePageStatus);
+            if (!IsHinting)
+            {
+                EndWithoutLanguage(languages);
+            }
+
+            var clock = Stopwatch.StartNew();
+            app.WaitUntil(
+                "the hint is on the screen",
+                TimeSpan.FromSeconds(4),
+                () => AppDriver.FindNotice().StartsWith(Hint, StringComparison.Ordinal),
+                app.DescribePageStatus);
+            AppDriver.Save(Capture(GetVisibleBounds(_window)), Path.Combine(outputFolder, "recognition-silent-hint.png"));
+            if (app.GetDetail("captures") != "0")
+            {
+                throw new StartTestException($"The area was read before the hint was over. Actual: {app.GetDetail("captures")} captures.");
+            }
+
+            BringToFront();
+            SetPointer();
+            app.WaitUntil("the area is read after the hint", FirstLimit, () => IsOnInArea, app.DescribePageStatus);
+            log.Write($"Measured: silent window, first emphasised {clock.ElapsedMilliseconds} ms after the hint had come.");
+            log.Write($"Measured: {app.PageStatus}\n{app.PageDetails}");
+            if (AppDriver.FindNotice().Length > 0)
+            {
+                throw new StartTestException("The area was read while the hint was still there.");
+            }
+
+            CheckWords(FirstText);
+            var with = TakePicture(
+                "silent-with", now => IsBolder(now, without, "first"), now => $"first text: {Describe(now, without, "first")}");
+            ExpectSame(with, without, "secret", "a known password field in the selected area stays as it is");
+            ExpectSame(with, without, "second", "text of the silent window outside of the area stays as it is");
+            CheckNoSecondHint();
+            CheckAreaStaysWithWindow();
+        }
+
+        CheckHangingWindow();
+    }
+
+    private OwnWindow OpenSilentWindow()
+    {
+        SilentText? first = null;
+        SilentText? second = null;
+        var window = new OwnWindow(
+            "Window for the start test",
+            () =>
+            {
+                first = new SilentText(FirstText, 18, 720, 130);
+                second = new SilentText(SecondText, 20, 720, 130);
+                var secret = new PasswordBox { Password = TestPage.Secret, FontSize = 18, Margin = new Thickness(0, 16, 0, 16) };
+                AutomationProperties.SetAutomationId(secret, "secret");
+                return new StackPanel { Children = { first, secret, second } };
+            },
+            width: 800,
+            height: 560);
+        _places["first"] = () => FindSilent(first!);
+        _places["second"] = () => FindSilent(second!);
+        return window;
+
+        NativeRect FindSilent(SilentText text)
+        {
+            var place = default(NativeRect);
+            window.Invoke(() => place = text.Place);
+            return place;
+        }
+    }
+
+    /// <summary>The first text and the password field below it.</summary>
+    private NativeRect FindSilentArea()
+    {
+        var (text, secret) = (Find("first"), Find("secret"));
+        return text with { Left = text.Left - 4, Top = text.Top - 4, Bottom = secret.Bottom + 4 };
+    }
+
+    /// <summary>Everything is read again after moving the window. The area stays, and the hint does not come back.</summary>
+    private void CheckNoSecondHint()
+    {
+        var before = app.GetDetail("captures");
+        var bounds = GetBounds(_window);
+        SetBounds(_window, bounds.Left + 3, bounds.Top + 3, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+        WaitWithoutHint("the moved window is read again without another hint", () => IsOnInArea && app.GetDetail("captures") != before);
+    }
+
+    /// <summary>The area counts only for the window it was drawn in, and is still there when the user comes back.</summary>
+    private void CheckAreaStaysWithWindow()
+    {
+        using (var other = new OwnWindow("Window for the start test", () => new TextBox
+        {
+            Text = TestPage.ShortText,
+            FontSize = 18,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+        }))
+        {
+            Raise(other.Handle);
+            var bounds = GetBounds(other.Handle);
+            Click(bounds.Left + 200, bounds.Bottom - 20);
+            app.WaitUntil(
+                "another window in the same place is emphasised without the area",
+                StepLimit,
+                () => IsOn && !IsOnInArea && GetForegroundWindow() == other.Handle,
+                app.DescribePageStatus);
+            BringToFront();
+            SetPointer();
+        }
+
+        WaitWithoutHint("back in the first window, the area counts again without another hint", () => IsOnInArea);
+    }
+
+    /// <summary>
+    /// A window that does not answer looks like one that says nothing: Windows answers in its place. The app has to notice
+    /// and must not offer to read it. Also shows that the area of the window before is gone.
+    /// </summary>
+    private void CheckHangingWindow()
+    {
+        using var window = OpenSilentWindow();
+        _window = window.Handle;
+        BringToFront();
+        SetPointer();
+        app.WaitUntil(
+            "a new window has no area",
+            FirstLimit,
+            () => app.PageStatus.StartsWith("Only a password field was found here.", StringComparison.Ordinal),
+            app.DescribePageStatus);
+
+        // It has to hang before the area is drawn: the app reads right afterwards.
+        var area = FindSilentArea();
+        var limit = TimeSpan.FromSeconds(10);
+        window.Hang(limit);
+        var clock = Stopwatch.StartNew();
+        app.SelectRegion(area);
+        var said = new HashSet<string>();
+        while (clock.Elapsed < limit - TimeSpan.FromSeconds(1))
+        {
+            said.Add(app.PageStatus);
+            if (IsHinting || IsOn)
+            {
+                throw new StartTestException($"A window that does not answer was taken for a silent one. Actual: {app.DescribePageStatus()}.");
+            }
+
+            Thread.Sleep(100);
+        }
+
+        log.Write($"OK: a window that does not answer is not taken for a silent one. The app said: {string.Join(" | ", said)}");
+    }
+
+    private void WaitWithoutHint(string what, Func<bool> condition) => app.WaitUntil(
+        what,
+        FirstLimit,
+        () => IsHinting ? throw new StartTestException($"The hint has come back. Expected: {what}.") : condition(),
+        app.DescribePageStatus);
+
+    /// <summary>That the app says so is checked; the rest cannot be.</summary>
+    private void EndWithoutLanguage(string? languages)
+    {
+        if (languages is { Length: > 0 })
+        {
+            throw new StartTestException($"Windows can recognise text in {languages}, but the app does not find it.");
+        }
+
+        app.WaitForPageStatus("No readable text found in this window.", StepLimit);
+        throw new StartTestException(
+            $"{LogReport.NotRun}: this computer has no language pack with text recognition"
+            + (languages is null ? " (the app says so; asking Windows itself failed)" : string.Empty)
+            + ", so nothing was recognised. The app says so in its message.");
     }
 
     private static TextBlock CreateText(string id, string text, string font, double size)
@@ -152,6 +334,10 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
 
     private bool IsOn => app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal);
 
+    private bool IsOnInArea => IsOn && app.PageStatus.Contains(OnlyInArea, StringComparison.Ordinal);
+
+    private bool IsHinting => app.PageStatus.StartsWith(Hint, StringComparison.Ordinal);
+
     // Ctrl+Shift+F9
     private static void PressShortcut() => PressKeys(0x11, 0x10, 0x78);
 
@@ -202,7 +388,7 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
         app.WaitUntil(
             "text is recognised only in the selected area",
             StepLimit,
-            () => IsOn && app.PageStatus.Contains("Only in the selected area", StringComparison.Ordinal),
+            () => IsOnInArea,
             app.DescribePageStatus);
         BringToFront();
         SetPointer();
@@ -287,7 +473,7 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
     private static string DescribeSame(Picture picture, Picture expected) => FormattableString.Invariant(
         $"expected the same picture as before, but {picture.DifferenceTo(expected):P2} of the pixels differ (limit {ClearChange:P2})");
 
-    private NativeRect Find(string id) => PageTest.ToRect(
+    private NativeRect Find(string id) => _places.TryGetValue(id, out var find) ? find() : PageTest.ToRect(
         AutomationElement.FromHandle(_window).FindFirst(
             TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id)),
         $"element \"{id}\"");

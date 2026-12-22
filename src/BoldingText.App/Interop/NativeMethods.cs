@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BoldingText.App.Overlay;
 using BoldingText.Core.Geometry;
+using BoldingText.Core.Regions;
 using BoldingText.Core.Targets;
 using BoldingText.Core.Tracking;
 
@@ -122,6 +123,10 @@ internal static class NativeMethods
         return new FrontWindow(
             window, GetAncestor(window, GaRootOwner), process == Environment.ProcessId, IsShell(window), IsShown(window));
     }
+
+    /// <summary>Tells a window from a later one with the same number; null if it is closed.</summary>
+    public static WindowId? GetId(nint window) =>
+        GetWindowThreadProcessId(window, out var process) != 0 ? new WindowId(window, process) : null;
 
     /// <summary>Time since the last input from keyboard, mouse or touch, in any program.</summary>
     public static TimeSpan GetTimeSinceInput()

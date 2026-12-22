@@ -75,6 +75,9 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>Longest time for recognising text, in addition to <see cref="ReadLimit"/>.</summary>
     private static readonly TimeSpan RecognitionLimit = TimeSpan.FromSeconds(4);
 
+    /// <summary>Long enough to read the hint and to lift the area again. Nothing is recognised before it is over.</summary>
+    private static readonly TimeSpan HintTime = TimeSpan.FromSeconds(9);
+
     /// <summary>Windows that come back are animated; before that ends, their text is not where it belongs.</summary>
     private static readonly TimeSpan AppearTime = TimeSpan.FromMilliseconds(400);
 
@@ -94,7 +97,16 @@ internal sealed class PageOverlay : IDisposable
     private AppSettings _settings;
     private PixelRect? _region;
 
+    /// <summary>Whether the user knows that passwords cannot be recognised in this window.</summary>
+    private bool _isHinted;
+
+    private NoticeWindow? _hint;
+
+    /// <summary>Until then, a window without text is not given up.</summary>
+    private TimeSpan _searchUntil = SearchLimit;
+
     // Used on the worker only.
+    private bool _hasSharedText;
     private TextRecognizer? _recognizer;
     private UiaPage? _page;
     private bool _pageIsFirst;
@@ -144,17 +156,19 @@ internal sealed class PageOverlay : IDisposable
 
     /// <param name="window">The window of another program.</param>
     /// <param name="settings">Length and weight of the emphasis.</param>
-    /// <param name="region">The area of the screen to stay in; null for the whole window.</param>
+    /// <param name="region">The area the user has selected in this window; null for the whole window.</param>
     /// <param name="isExplicit">
     /// Whether the user asked for exactly this window. Then the overlay gives up with a message if there is no text.
     /// Otherwise it keeps looking quietly, because text can appear later.
     /// </param>
-    public PageOverlay(nint window, AppSettings settings, PixelRect? region, bool isExplicit)
+    /// <param name="isHinted">Whether <see cref="Hinted"/> has been raised for this window before.</param>
+    public PageOverlay(nint window, AppSettings settings, PixelRect? region, bool isExplicit, bool isHinted)
     {
         Window = window;
         _settings = settings;
         _region = region;
         _isExplicit = isExplicit;
+        _isHinted = isHinted;
         _class = NativeMethods.GetClass(window);
         _title = NativeMethods.GetTitle(window);
         _ = NativeMethods.GetWindowThreadProcessId(window, out _process);
@@ -178,7 +192,12 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>The overlay has given up or its window was closed; it has to be disposed.</summary>
     public event EventHandler? Ended;
 
+    /// <summary>The user has been told that passwords cannot be recognised in this window.</summary>
+    public event EventHandler? Hinted;
+
     public nint Window { get; }
+
+    public bool HasRegion => _region is not null;
 
     public PageOverlayStatus Status { get; private set; } = PageOverlayStatus.Searching;
 
@@ -243,6 +262,11 @@ internal sealed class PageOverlay : IDisposable
         }
 
         _disposed = true;
+        if (_hint is { IsOpen: true })
+        {
+            NoticeWindow.CloseCurrent();
+        }
+
         _timer.Stop();
         _scheduler.Disable();
         _closing.Cancel();
@@ -443,14 +467,15 @@ internal sealed class PageOverlay : IDisposable
             _overlay.Place(bounds);
         }
 
-        var (settings, scale, region) = (_settings, _overlay.Scale, _region);
+        var (settings, scale, region, isHinted) = (_settings, _overlay.Scale, _region, _isHinted);
         var acceptFields = _wasActive || _clock.Elapsed > FieldDelay;
         var forget = _forgetPage;
         _forgetPage = false;
         var started = _clock.Elapsed;
         var missingFor = _missingSince is { } since ? started - since : TimeSpan.Zero;
         _triedRecognition = acceptFields && RecognitionDecision.IsDue(missingFor, _class);
-        var result = await _worker.RunAsync(() => Capture(settings, scale, region, acceptFields, forget, missingFor));
+        var result = await _worker.RunAsync(() => Capture(
+            settings, scale, region, isHinted, acceptFields, forget, missingFor));
         if (_disposed)
         {
             return;
@@ -509,7 +534,7 @@ internal sealed class PageOverlay : IDisposable
         SetStatus(status);
         if (isFirst && _isExplicit && status != PageOverlayStatus.Active)
         {
-            NoticeWindow.Show(PageOverlayMessages.For(status, _settings.Shortcut), _windowBounds);
+            NoticeWindow.Show(PageOverlayMessages.For(status, _settings), _windowBounds);
         }
     }
 
@@ -528,7 +553,7 @@ internal sealed class PageOverlay : IDisposable
             // Nothing is wrong with the window. The user can move it or choose another area.
             if (_isExplicit && Status != status)
             {
-                NoticeWindow.Show(PageOverlayMessages.For(status, _settings.Shortcut), _windowBounds);
+                NoticeWindow.Show(PageOverlayMessages.For(status, _settings), _windowBounds);
             }
 
             SetStatus(status);
@@ -536,7 +561,13 @@ internal sealed class PageOverlay : IDisposable
             return;
         }
 
-        var isSearching = !_wasActive && (now <= SearchLimit || (status == PageOverlayStatus.NoText && !_triedRecognition));
+        if (status == PageOverlayStatus.AreaHint)
+        {
+            ShowHint(now);
+            return;
+        }
+
+        var isSearching = !_wasActive && (now <= _searchUntil || (status == PageOverlayStatus.NoText && !_triedRecognition));
         if (!_wasActive && !isSearching && _isExplicit)
         {
             End(status);
@@ -554,6 +585,36 @@ internal sealed class PageOverlay : IDisposable
         {
             _captureAt = now + CheckPacing.RestAfter(_triedRecognition ? CaptureTime : TimeSpan.Zero, SearchInterval);
         }
+    }
+
+    /// <summary>Tells what reading the area means. The first picture is taken only after the message has gone.</summary>
+    private void ShowHint(TimeSpan now)
+    {
+        // The window can move meanwhile and lead here again.
+        if (_hint is not { IsOpen: true })
+        {
+            _hint = NoticeWindow.Show(
+                PageOverlayMessages.For(PageOverlayStatus.AreaHint, _settings), _windowBounds, HintTime, OnHintRead);
+        }
+
+        SetStatus(PageOverlayStatus.AreaHint);
+
+        // In case another message takes its place. Then it is shown again.
+        _captureAt = now + HintTime + RetryInterval;
+    }
+
+    private void OnHintRead()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isHinted = true;
+        Hinted?.Invoke(this, EventArgs.Empty);
+        var now = _clock.Elapsed;
+        _searchUntil = now + SearchLimit;
+        _captureAt = now + QuietPeriod;
     }
 
     /// <summary>
@@ -755,6 +816,7 @@ internal sealed class PageOverlay : IDisposable
         AppSettings settings,
         double overlayScale,
         PixelRect? region,
+        bool isHinted,
         bool acceptFields,
         bool forgetPage,
         TimeSpan missingFor)
@@ -783,7 +845,7 @@ internal sealed class PageOverlay : IDisposable
                 {
                     return acceptFields
                         && RecognitionDecision.ShouldRecognize(TextSearchOutcome.NoElement, missingFor, _class)
-                        ? Recognize(settings, overlayScale, region, null, times)
+                        ? Recognize(settings, overlayScale, region, isHinted, null, times)
                         : new PageCapture(
                             search.HasPasswordField ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
                 }
@@ -802,12 +864,14 @@ internal sealed class PageOverlay : IDisposable
                     // Only the page itself: around it are menus and toolbars.
                     var page = _page.GetBounds();
                     _page = null;
-                    return Recognize(settings, overlayScale, region, page, times);
+                    return Recognize(settings, overlayScale, region, isHinted, page, times);
                 }
 
                 return new PageCapture(
                     outcome == TextSearchOutcome.Refused ? PageOverlayStatus.PasswordField : PageOverlayStatus.NoText);
             }
+
+            _hasSharedText = true;
 
             var covering = Stacking.FindCovering(
                 NativeMethods.GetWindowsAbove(Window), _overlay.Handle, content.State.Bounds);
@@ -858,10 +922,11 @@ internal sealed class PageOverlay : IDisposable
     /// <param name="settings">Length and weight.</param>
     /// <param name="overlayScale">The scale of the overlay.</param>
     /// <param name="region">The area the user has chosen, if any.</param>
+    /// <param name="isHinted">Whether the user knows that passwords cannot be recognised in this window.</param>
     /// <param name="page">The only part of the window that matters, if known.</param>
     /// <param name="times">For the report.</param>
     private PageCapture Recognize(
-        AppSettings settings, double overlayScale, PixelRect? region, PixelRect? page, RequestTimes times)
+        AppSettings settings, double overlayScale, PixelRect? region, bool isHinted, PixelRect? page, RequestTimes times)
     {
         if (NativeMethods.IsKeptOutOfPictures(Window))
         {
@@ -883,12 +948,32 @@ internal sealed class PageOverlay : IDisposable
         }
 
         var budget = new ReadBudget(ReadLimit + RecognitionLimit, () => _clock.Elapsed, _closing.Token);
-        var map = times.Measure("surfaces", () => SurfaceReader.Read(Window, area, budget));
-        _recognition = $"{map.Readable.Count} readable and {map.Protected.Count} protected elements, certain {map.IsCertain}";
-        if (!map.MayReadAnything)
+        var described = ReadSurfaces(area, budget, times);
+        var access = SilenceDecision.Decide(
+            described,
+            ProgramAccess.IsAskable(Window),
+            ProgramAccess.IsAnswering(Window),
+            _hasSharedText,
+            _class,
+            hasArea: region is not null,
+            isHinted);
+        if (described is null)
         {
-            return new PageCapture(
-                map.IsCertain && map.HasPassword ? PageOverlayStatus.PasswordField : PageOverlayStatus.Unclear);
+            return new PageCapture(PageOverlayStatus.Unclear);
+        }
+
+        _recognition = $"{described.Readable.Count} readable and {described.Protected.Count} protected elements, "
+            + $"certain {described.IsCertain}, access {access}";
+        if (access is SilenceAccess.NotAnswering)
+        {
+            return new PageCapture(PageOverlayStatus.NotResponding);
+        }
+
+        if (access is SilenceAccess.Unclear or SilenceAccess.OnlyInArea)
+        {
+            return new PageCapture(described.IsCertain && described.HasPassword ? PageOverlayStatus.PasswordField
+                : access == SilenceAccess.OnlyInArea ? PageOverlayStatus.Silent
+                : PageOverlayStatus.Unclear);
         }
 
         _recognizer ??= times.Measure("start of text recognition", TextRecognizer.TryCreate);
@@ -898,10 +983,20 @@ internal sealed class PageOverlay : IDisposable
             return new PageCapture(PageOverlayStatus.NoLanguage);
         }
 
+        if (access == SilenceAccess.HintFirst)
+        {
+            return new PageCapture(PageOverlayStatus.AreaHint);
+        }
+
+        // Known fields stay out in any case.
+        var map = access == SilenceAccess.Open ? described.Open(area) : described;
+
         var covering = Stacking.FindCovering(NativeMethods.GetWindowsAbove(Window), _overlay.Handle, area);
         var covered = covering.Select(window => window.Bounds.Intersect(area)).ToList();
         var image = times.Measure("picture", () => ScreenCapture.Take(area));
-        if (!map.Matches(times.Measure("surfaces", () => SurfaceReader.Read(Window, area, budget)))
+        if (ReadSurfaces(area, budget, times) is not { } after
+            || !described.Matches(after)
+            || (access == SilenceAccess.Open && !ProgramAccess.IsAnswering(Window))
             || !covered.SequenceEqual(FindCovered(area)))
         {
             // A password field could have come into view just before the picture.
@@ -940,6 +1035,26 @@ internal sealed class PageOverlay : IDisposable
             "drawing", () => new PageRenderer(FontWeight.FromOpenTypeWeight(settings.Weight)).Draw(drawn, overlayScale));
         return new PageCapture(
             PageOverlayStatus.Active, content, drawn, drawing, covered, [.. covering.Select(Describe)], caret, watch);
+    }
+
+    /// <summary>
+    /// What the window says about a part of it. Null if asking failed, which must not look like a window without anything to
+    /// say.
+    /// </summary>
+    private SurfaceMap? ReadSurfaces(PixelRect area, ReadBudget budget, RequestTimes times)
+    {
+        try
+        {
+            return times.Measure("surfaces", () => SurfaceReader.Read(Window, area, budget));
+        }
+#pragma warning disable CA1031 // Errors come from code of other programs and can be of any kind.
+        catch (Exception e) when (e is not OperationCanceledException and not TimeoutException)
+#pragma warning restore CA1031
+        {
+            // Without the message: it could contain text from the screen. If the time is over, the caller says so.
+            _recognition = $"asking for the elements failed: {e.GetType().Name} 0x{e.HResult:X8}";
+            return null;
+        }
     }
 
     /// <summary>Class, program and place of a window. Never its title: it can be private.</summary>

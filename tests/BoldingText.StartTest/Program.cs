@@ -22,7 +22,7 @@ const double clearChange = 0.005;
 var totalLimit = TimeSpan.FromMinutes(12);
 var stepLimit = TimeSpan.FromSeconds(15);
 
-string[] partNames = ["test window", "settings", "messages", "text recognition", "notepad", "edge", "closing"];
+string[] partNames = ["test window", "settings", "messages", "text recognition", "silent window", "notepad", "edge", "closing"];
 
 if (args is ["--annotate", var folder])
 {
@@ -112,6 +112,21 @@ try
             try
             {
                 new RecognitionTest(app, output, log).Run();
+            }
+            finally
+            {
+                app.LiftRegion();
+                app.SetEffect(false);
+            }
+        },
+        app.RecordFailure);
+    Part(
+        "silent window",
+        () =>
+        {
+            try
+            {
+                new RecognitionTest(app, output, log).RunSilent();
             }
             finally
             {
@@ -325,7 +340,7 @@ void TestMessages(AppDriver app)
 {
     ExpectMessage(app, "password", "Only a password field was found here.", () => new PasswordBox { Password = TestPage.Secret });
     ExpectMessage(app, "no-text", "No readable text found in this window.", () => new Button { Content = "A window without text" });
-    ExpectMessage(app, "silent", "This window does not say what it shows", () => new SilentText());
+    ExpectMessage(app, "silent", "This window does not say what it shows", () => new SilentText(TestPage.ShortText, 16, 400, 120));
 }
 
 void ExpectMessage(AppDriver app, string name, string message, Func<System.Windows.UIElement> createContent)
@@ -339,9 +354,7 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
     PressKeys(0x11, 0x10, 0x78);
     app.WaitForPageStatus(message, stepLimit);
     app.WaitUntil("the message is shown on the screen", TimeSpan.FromSeconds(4), () =>
-        FindNotice()?
-            .FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "NoticeText"))?
-            .Current.Name.StartsWith(message, StringComparison.Ordinal) == true,
+        AppDriver.FindNotice().StartsWith(message, StringComparison.Ordinal),
         app.DescribePageStatus);
     AppDriver.Save(Capture(bounds), Path.Combine(output, $"message-{name}.png"));
     if (GetForegroundWindow() != window.Handle)
@@ -352,10 +365,7 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
     app.WaitUntil("no overlay is left", stepLimit, () => app.FindPageOverlay() == 0);
 
     // Until then it lies above everything, also above the windows of the next part.
-    app.WaitUntil("the message goes away by itself", TimeSpan.FromSeconds(8), () => FindNotice() is null);
-
-    static AutomationElement? FindNotice() => AutomationElement.RootElement.FindFirst(
-        TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"));
+    app.WaitUntil("the message goes away by itself", TimeSpan.FromSeconds(8), () => AppDriver.FindNotice().Length == 0);
 }
 
 void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(

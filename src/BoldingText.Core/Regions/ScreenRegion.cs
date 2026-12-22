@@ -2,7 +2,7 @@ using BoldingText.Core.Geometry;
 
 namespace BoldingText.Core.Regions;
 
-/// <summary>The part of the screen the user has chosen for the emphasis. It stays there when windows move.</summary>
+/// <summary>Turns what the user draws into an area of the screen.</summary>
 public static class ScreenRegion
 {
     /// <summary>Anything smaller has no room for a word; it was a click, not a choice.</summary>
@@ -32,6 +32,8 @@ public enum RegionAction
 /// <summary>What the shortcut for the area does.</summary>
 public static class RegionDecision
 {
+    /// <param name="isSelecting">Whether the user is drawing an area.</param>
+    /// <param name="hasRegion">Whether the window in use has an area. That of another window does not matter.</param>
     public static RegionAction Decide(bool isSelecting, bool hasRegion) =>
         isSelecting ? RegionAction.Cancel : hasRegion ? RegionAction.Lift : RegionAction.Select;
 }
