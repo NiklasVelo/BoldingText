@@ -1,5 +1,4 @@
 using BoldingText.Core.Geometry;
-using BoldingText.Core.Tracking;
 
 namespace BoldingText.Core.Capture;
 
@@ -9,63 +8,37 @@ public static class PageReader
     /// <summary>Protects against programs that report endless lines.</summary>
     public const int MaximumLines = 1000;
 
-    /// <summary>Reads the visible text without anything that is or could be a password.</summary>
+    /// <summary>Reads the visible text.</summary>
     /// <param name="page">The page.</param>
-    /// <param name="withLooks">False if the result is only compared; saves the questions about fonts.</param>
     /// <param name="budget">Limits the time.</param>
-    public static PageResult Read(IPageSource page, bool withLooks, ReadBudget budget)
+    /// <returns>Null if there is no text in view.</returns>
+    public static PageContent? Read(IPageSource page, ReadBudget budget)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(budget);
-
-        // Before anything else, and only a clear "no" counts.
-        if (page.IsPassword != false)
-        {
-            return new PageResult(CaptureStatus.Refused);
-        }
-
-        budget.Check();
-        if (page.GetFields() is not { } fields)
-        {
-            return new PageResult(CaptureStatus.Refused);
-        }
-
-        var secret = fields.Where(field => field.IsPassword != false).ToList();
-        var secretAreas = secret.Select(field => field.Bounds).Where(area => !area.IsEmpty).ToList();
-
         budget.Check();
         var bounds = page.GetBounds();
         if (bounds.IsEmpty)
         {
-            return new PageResult(CaptureStatus.Empty);
+            return null;
         }
 
         var leftOut = new List<string>();
-        var lines = new List<(IPageLine Line, PixelRect Bounds)>();
+        var lines = new List<(IPageLine Line, string Text, PixelRect Bounds)>();
         foreach (var line in page.GetVisibleLines().Take(MaximumLines))
         {
             budget.Check();
             var area = LinePlace.Find(line.GetRectangles());
-            if (!area.Intersect(bounds).IsEmpty && MayRead(line, area, secret))
+            if (area.Intersect(bounds).IsEmpty)
             {
-                lines.Add((line, area));
+                leftOut.Add("no clear place, reported " + string.Join(" + ", line.GetRectangles()));
+                continue;
             }
-            else
-            {
-                leftOut.Add("no clear place or not allowed, reported " + string.Join(" + ", line.GetRectangles()));
-            }
-        }
 
-        var states = new List<PageLineState>(lines.Count);
-        var kept = new List<(IPageLine Line, PixelRect Bounds)>(lines.Count);
-        foreach (var (line, area) in lines)
-        {
-            budget.Check();
             var text = line.GetText();
             if (LinePlace.HasRoomFor(text, area))
             {
-                states.Add(new PageLineState(text, area));
-                kept.Add((line, area));
+                lines.Add((line, text, area));
             }
             else
             {
@@ -73,67 +46,13 @@ public static class PageReader
             }
         }
 
-        if (states.All(state => string.IsNullOrWhiteSpace(state.Text)))
-        {
-            return new PageResult(CaptureStatus.Empty);
-        }
-
-        var runs = withLooks ? FindRuns(page, kept, states, budget) : [];
-        budget.Check();
-        var marks = new PageMarks(bounds, page.GetMarks());
-        return new PageResult(
-            CaptureStatus.Success, new PageContent(
-                new PageState(bounds, states), runs, secretAreas, marks, [.. kept.Select(entry => entry.Line)], leftOut));
-    }
-
-    /// <summary>
-    /// Compares only the lines that were read before. Much cheaper than reading everything, and enough to notice that
-    /// emphasised words are out of date. Text that was added elsewhere is found by <see cref="Read"/>.
-    /// </summary>
-    /// <returns>Null if the program cannot do that; only <see cref="Read"/> helps then.</returns>
-    public static TargetChange? CheckLines(IPageSource page, PageContent content, ReadBudget budget)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-        ArgumentNullException.ThrowIfNull(content);
-        ArgumentNullException.ThrowIfNull(budget);
-        if (page.IsPassword != false)
-        {
-            return TargetChange.Invalidated;
-        }
-
-        if (content.Lines is not { Count: > 0 } lines)
-        {
-            return null;
-        }
-
-        var bounds = page.GetBounds();
-        var states = new List<PageLineState>(lines.Count);
-        foreach (var line in lines)
-        {
-            budget.Check();
-            if (line.ReadAgain() is not { } state)
-            {
-                return null;
-            }
-
-            states.Add(state);
-        }
-
-        return content.State.CompareTo(new PageState(bounds, states));
-    }
-
-    /// <summary>A quick look at whether something moved; null if the page must not be read (any more).</summary>
-    public static PageMarks? ReadMarks(IPageSource page)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-        return page.IsPassword == false ? new PageMarks(page.GetBounds(), page.GetMarks()) : null;
+        return lines.TrueForAll(line => string.IsNullOrWhiteSpace(line.Text))
+            ? null
+            : new PageContent(bounds, FindRuns(page, lines, budget), leftOut);
     }
 
     private static List<TextRun> FindRuns(
-        IPageSource page,
-        List<(IPageLine Line, PixelRect Bounds)> lines,
-        List<PageLineState> states,
-        ReadBudget budget)
+        IPageSource page, List<(IPageLine Line, string Text, PixelRect Bounds)> lines, ReadBudget budget)
     {
         var looks = LookResolver.Resolve(lines.Count, (first, last) =>
         {
@@ -146,11 +65,10 @@ public static class PageReader
         {
             if (looks[i] is { } look)
             {
-                runs.Add(new TextRun(states[i].Text, states[i].Bounds, look));
+                runs.Add(new TextRun(lines[i].Text, lines[i].Bounds, look));
                 continue;
             }
 
-            // The pieces lie inside a line that may be read, so they may be read too.
             foreach (var piece in page.SplitByLook(lines[i].Line))
             {
                 budget.Check();
@@ -164,18 +82,5 @@ public static class PageReader
         }
 
         return runs;
-    }
-
-    private static bool MayRead(IPageLine line, PixelRect area, List<IPageField> secret)
-    {
-        foreach (var field in secret)
-        {
-            if (!area.Intersect(field.Bounds).IsEmpty || field.Touches(line) != false)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

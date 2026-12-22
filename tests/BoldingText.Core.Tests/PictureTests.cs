@@ -61,21 +61,6 @@ public class PictureTests
     }
 
     [Fact]
-    public void Text_right_at_the_edge_of_a_window_can_be_cut_out()
-    {
-        // As in Notepad: the text area begins one pixel to the left of the picture, which leaves out the frame.
-        var picture = Filled(882, 630, 255) with { Left = 99, Top = 72 };
-        picture.Pixels[((50 * 882) + 3) * 4] = 7;
-
-        var quarter = picture.CropWindow(-1, 49, 430, 300);
-        Assert.Equal((99, 121, 430, 251), (quarter.Left, quarter.Top, quarter.Width, quarter.Height));
-        Assert.Equal(7, quarter.Pixels[(430 + 3) * 4]);
-        Assert.Equal(0, (picture with { Left = 39, Top = 32 }).CropWindow(-1, 49, 430, 300).DifferenceTo(quarter));
-        Assert.Throws<ArgumentException>(() => picture.CropWindow(-5, 49, 430, 300));
-        Assert.Contains("-1,49 with 431 x 251", Assert.Throws<ArgumentException>(() => picture.Crop(-1, 49, 431, 251)).Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Areas_elsewhere_on_the_screen_are_an_error()
     {
         var picture = Filled(100, 50, 255) with { Left = 200, Top = 300 };
@@ -140,5 +125,23 @@ public class PictureTests
         var pixels = new byte[width * height * 4];
         Array.Fill(pixels, value);
         return new Picture(width, height, pixels);
+    }
+}
+
+public class EmphasisMeasureTests
+{
+    private static Picture Row(string pixels) => new(
+        pixels.Length, 1, [.. pixels.SelectMany(pixel => Enumerable.Repeat(pixel switch { '#' => (byte)0, '+' => (byte)128, _ => (byte)255 }, 4))]);
+
+    [Fact]
+    public void Tells_emphasised_text_from_the_original_and_from_other_text()
+    {
+        // Two letters; the emphasis makes each one pixel wider.
+        var (without, with) = (Row("#...#..."), Row("##..##.."));
+        Assert.Equal(1, with.MeasureEmphasis(with, without));
+        Assert.Equal(0, without.MeasureEmphasis(with, without));
+        Assert.Equal(0.5, Row("##..#...").MeasureEmphasis(with, without));
+        Assert.Null(Row(".#...#..").MeasureEmphasis(with, without)); // Still being scrolled.
+        Assert.Null(with.MeasureEmphasis(with, with)); // Nothing to judge by.
     }
 }

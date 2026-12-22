@@ -25,6 +25,7 @@ public sealed class SettingsTests : IDisposable
             Percent = 65,
             Weight = 900,
             Shortcut = new Shortcut(ShortcutModifiers.AltShift, "B"),
+            ShowInScreenshots = true,
         };
 
         Assert.True(File.Save(AppSettings.Default));
@@ -39,28 +40,8 @@ public sealed class SettingsTests : IDisposable
     {
         File.Save(AppSettings.Default);
         Assert.Equal(
-            "{ \"percent\": 40, \"weight\": 700, \"shortcut\": \"Ctrl+Shift+F9\", \"regionShortcut\": \"Ctrl+Shift+F10\" }",
+            "{ \"percent\": 40, \"weight\": 700, \"shortcut\": \"Ctrl+Shift+F9\", \"showInScreenshots\": false }",
             string.Join(' ', System.IO.File.ReadAllText(File.Path).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
-    }
-
-    [Fact]
-    public void Keeps_the_shortcut_for_the_area()
-    {
-        var wanted = new Shortcut(ShortcutModifiers.AltShift, "R");
-        File.Save(AppSettings.Default with { RegionShortcut = wanted });
-        Assert.Equal(wanted, File.Load().RegionShortcut);
-    }
-
-    [Theory]
-    [InlineData("F10", "Ctrl+Shift+F11")]
-    [InlineData("F11", "Ctrl+Shift+F10")]
-    [InlineData("F9", "Ctrl+Shift+F10")]
-    public void Both_shortcuts_are_never_the_same(string key, string expected)
-    {
-        // As in the file of an earlier version, which knew only one.
-        var settings = AppSettings.Default with { Shortcut = new Shortcut(ShortcutModifiers.CtrlShift, key) };
-        Assert.Equal(expected, settings.RegionShortcut.ToString());
-        Assert.NotEqual(settings.Shortcut, (settings with { RegionShortcut = settings.Shortcut }).RegionShortcut);
     }
 
     [Fact]
@@ -86,7 +67,7 @@ public sealed class SettingsTests : IDisposable
     [Fact]
     public void One_wrong_value_does_not_cost_the_others()
     {
-        var settings = Load("{\"percent\": \"much\", \"weight\": 900, \"shortcut\": \"Ctrl+C\", \"unknown\": {}}");
+        var settings = Load("{\"percent\": \"much\", \"weight\": 900, \"shortcut\": \"Ctrl+C\", \"regionShortcut\": \"Ctrl+Shift+F10\", \"showInScreenshots\": 1}");
         Assert.Equal(AppSettings.Default with { Weight = 900 }, settings);
 
         Assert.Equal(70, Load("{\"percent\": 70, \"weight\": [], \"shortcut\": 5}").Percent);

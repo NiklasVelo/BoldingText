@@ -59,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Starts the published app on the desktop of the runner and uses it on its own window, on Notepad and on Edge.
+      # Starts the published app on the desktop of the runner and uses it on windows of the test, on Notepad and on Edge.
       # The program has its own, shorter time limits; the one here is for the case that it hangs itself.
       - name: Start test
         id: start-test

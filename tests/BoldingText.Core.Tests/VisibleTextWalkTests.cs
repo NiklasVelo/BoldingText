@@ -8,7 +8,7 @@ public class VisibleTextWalkTests
     private static readonly PixelRect View = new(0, 1000, 800, 600);
     private int _requests;
 
-    private VisibleTextResult<Item> Collect(params Item[] children) => VisibleTextWalk.Collect(
+    private IReadOnlyList<Item> Collect(params Item[] children) => VisibleTextWalk.Collect(
         new Item("root", PageNodeKind.Container, default, children),
         View,
         item =>
@@ -16,7 +16,7 @@ public class VisibleTextWalkTests
             _requests++;
             return item.Children;
         },
-        item => new PageNode(item.Kind, item.IsPassword, item.IsOffscreen, item.Bounds),
+        item => new PageNode(item.Kind, item.IsOffscreen, item.Bounds),
         () => { });
 
     private static Item Text(string name, double top) => new(name, PageNodeKind.Text, new PixelRect(10, top, 700, 60), []);
@@ -34,7 +34,7 @@ public class VisibleTextWalkTests
         var found = Collect(page);
 
         // The paragraphs at 1000 to 1500; one request for the page, and two for each of them.
-        Assert.Equal(["t10", "t11", "t12", "t13", "t14", "t15"], Names(found.Texts));
+        Assert.Equal(["t10", "t11", "t12", "t13", "t14", "t15"], Names(found));
         Assert.Equal(13, _requests);
     }
 
@@ -44,30 +44,14 @@ public class VisibleTextWalkTests
         Names(Collect(
             Text("a", 1000),
             Group("g", 1100, Text("b", 1100), Group("link", 1100, Text("c", 1100))),
-            Text("d", 1200)).Texts));
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(null)]
-    public void Never_opens_or_returns_what_could_be_a_password(bool? isPassword)
-    {
-        var found = Collect(
-            Text("label", 1000),
-            new Item("secret", PageNodeKind.Field, new PixelRect(10, 1100, 200, 30), [Text("inside", 1100)]) { IsPassword = isPassword },
-            Text("odd", 1200) with { IsPassword = isPassword });
-
-        Assert.Equal(["label"], Names(found.Texts));
-        Assert.Equal(["odd", "secret"], Names(found.Fields).Order());
-        Assert.Equal(2, _requests);
-    }
+            Text("d", 1200))));
 
     [Fact]
-    public void Takes_other_fields_as_one_text()
+    public void Takes_an_input_field_as_one_text()
     {
         var found = Collect(new Item("name", PageNodeKind.Field, new PixelRect(10, 1100, 200, 30), [Text("inside", 1100)]));
 
-        Assert.Equal(["name"], Names(found.Texts));
-        Assert.Equal(["name"], Names(found.Fields));
+        Assert.Equal(["name"], Names(found));
         Assert.Equal(1, _requests);
     }
 
@@ -82,12 +66,12 @@ public class VisibleTextWalkTests
             Group("empty", 1000),
             new Item("not only text", PageNodeKind.Text, new PixelRect(10, 1100, 700, 60), [Text("part", 1100)]));
 
-        Assert.Equal(["inside", "part"], Names(found.Texts));
+        Assert.Equal(["inside", "part"], Names(found));
     }
 
     [Fact]
     public void Ends_when_the_time_is_over() => Assert.Throws<TimeoutException>(() => VisibleTextWalk.Collect(
-        1, View, item => [item + 1], _ => new PageNode(PageNodeKind.Container, false, false, View), new Limit(50).Check));
+        1, View, item => [item + 1], _ => new PageNode(PageNodeKind.Container, false, View), new Limit(50).Check));
 
     private sealed class Limit(int count)
     {
@@ -104,8 +88,6 @@ public class VisibleTextWalkTests
 
     private sealed record Item(string Name, PageNodeKind Kind, PixelRect Bounds, Item[] Children)
     {
-        public bool? IsPassword { get; init; } = false;
-
         public bool IsOffscreen { get; init; }
     }
 }

@@ -11,7 +11,6 @@ internal static class NativeMethods
 
     private const int GwlExStyle = -20;
     private const uint GwHwndPrevious = 3;
-    private const uint GwOwner = 4;
     private const uint GaRoot = 2;
     private const int SmCxScreen = 0;
     private const int SmCyScreen = 1;
@@ -58,24 +57,6 @@ internal static class NativeMethods
         Marshal.ThrowExceptionForHR(
             DwmGetWindowAttribute(window, extendedFrameBounds, out var rect, Marshal.SizeOf<NativeRect>()));
         return new NativeRect(rect.Left + line, rect.Top + line, rect.Right - line, rect.Bottom - line);
-    }
-
-    /// <summary>Keeps other windows from covering the window. Windows it owns come along.</summary>
-    public static void MoveToFront(nint window, int x, int y)
-    {
-        if (!SetWindowPos(window, Topmost, x, y, 0, 0, SwpNoSize | SwpNoActivate))
-        {
-            throw new Win32Exception();
-        }
-    }
-
-    /// <summary>Lets other windows cover the window again after <see cref="MoveToFront"/>.</summary>
-    public static void ReleaseFromFront(nint window)
-    {
-        if (!SetWindowPos(window, NoTopmost, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate))
-        {
-            throw new Win32Exception();
-        }
     }
 
     /// <summary>Puts the window above all others once, without keeping it there.</summary>
@@ -143,8 +124,6 @@ internal static class NativeMethods
         return process;
     }
 
-    public static nint GetOwner(nint window) => GetWindow(window, GwOwner);
-
     public static string GetClass(nint window)
     {
         var name = new char[256];
@@ -180,24 +159,6 @@ internal static class NativeMethods
         }]);
     }
 
-    /// <summary>The visible windows that belong to the given window.</summary>
-    public static List<nint> GetOwnedWindows(nint owner)
-    {
-        var found = new List<nint>();
-        EnumWindows(
-            (window, _) =>
-            {
-                if (GetWindow(window, GwOwner) == owner && IsWindowVisible(window))
-                {
-                    found.Add(window);
-                }
-
-                return true;
-            },
-            0);
-        return found;
-    }
-
     /// <summary>The top-level window that a mouse click at this place would reach.</summary>
     public static nint GetWindowAt(int x, int y) => GetAncestor(WindowFromPoint(new NativePoint { X = x, Y = y }), GaRoot);
 
@@ -214,23 +175,19 @@ internal static class NativeMethods
         Send([Mouse(MouseLeftDown), Mouse(MouseLeftUp)]);
     }
 
-    /// <summary>Draws a rectangle with the left mouse button held down, at the speed of a person.</summary>
-    public static void Drag(NativeRect area)
-    {
-        const int pause = 80;
-        MovePointer(area.Left, area.Top);
-        Thread.Sleep(pause);
-        Send([Mouse(MouseLeftDown)]);
-        Thread.Sleep(pause);
-        MovePointer((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
-        Thread.Sleep(pause);
-        MovePointer(area.Right, area.Bottom);
-        Thread.Sleep(pause);
-        Send([Mouse(MouseLeftUp)]);
-    }
+    /// <summary>
+    /// Whether Windows leaves a window out of pictures of the screen at this moment. People can see it anyway.
+    /// </summary>
+    public static bool IsLeftOutOfPictures(nint window) => GetWindowDisplayAffinity(window, out var affinity) && affinity != 0;
 
-    /// <summary>Copies a part of the screen as it is shown, including transparent windows.</summary>
-    public static Picture Capture(NativeRect area)
+    /// <summary>Waits until Windows has put the next picture on the screen.</summary>
+    public static void WaitForNextPicture() => _ = DwmFlush();
+
+    /// <summary>
+    /// Copies a part of the screen. Transparent windows are in it, but not those that Windows leaves out; see
+    /// <see cref="AppDriver.Capture"/>.
+    /// </summary>
+    public static Picture CaptureScreen(NativeRect area)
     {
         var width = area.Right - area.Left;
         var height = area.Bottom - area.Top;
@@ -334,7 +291,14 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint window);
+    public static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

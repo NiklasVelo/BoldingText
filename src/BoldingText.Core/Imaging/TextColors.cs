@@ -119,6 +119,63 @@ public static class TextColors
     }
 
     /// <summary>
+    /// Colours the text could have on a picture or something that moves, where no single colour lies behind it. Letters are
+    /// filled with one colour, so it is among the most frequent ones, and most of the rest differs clearly from it.
+    /// </summary>
+    public static IReadOnlyList<Rgb> FindOnPicture(ScreenImage image, PixelArea area)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        const int candidates = 4;
+        const double minimumShare = 0.06;
+        const double maximumShare = 0.55;
+        if (area.IsEmpty)
+        {
+            return [];
+        }
+
+        // Similar colours count together.
+        var groups = new Dictionary<int, (int Count, int Red, int Green, int Blue)>();
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            {
+                var color = image[x, y];
+                var key = (color.R >> 4 << 8) | (color.G >> 4 << 4) | (color.B >> 4);
+                var (count, red, green, blue) = groups.GetValueOrDefault(key);
+                groups[key] = (count + 1, red + color.R, green + color.G, blue + color.B);
+            }
+        }
+
+        var pixels = area.Width * area.Height;
+        return
+        [
+            .. groups.Values
+                .OrderByDescending(group => group.Count)
+                .Take(candidates)
+                .Where(group => group.Count >= pixels * minimumShare)
+                .Select(group => new Rgb(
+                    (byte)(group.Red / group.Count), (byte)(group.Green / group.Count), (byte)(group.Blue / group.Count)))
+                .Where(IsDistinct),
+        ];
+
+        bool IsDistinct(Rgb text)
+        {
+            var (same, different) = (0, 0);
+            for (var y = area.Top; y < area.Bottom; y++)
+            {
+                for (var x = area.Left; x < area.Right; x++)
+                {
+                    var distance = image[x, y].DistanceTo(text);
+                    same += distance <= Tolerance ? 1 : 0;
+                    different += distance >= MinimumContrast ? 1 : 0;
+                }
+            }
+
+            return same <= pixels * maximumShare && different >= pixels * 0.4;
+        }
+    }
+
+    /// <summary>
     /// Whether smoothed text of the given colour can have <paramref name="strongest"/> as its strongest pixel: in every
     /// channel between background and text colour, and not much paler overall.
     /// </summary>

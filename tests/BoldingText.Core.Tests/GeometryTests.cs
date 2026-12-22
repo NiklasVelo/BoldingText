@@ -5,31 +5,6 @@ namespace BoldingText.Core.Tests;
 
 public class GeometryTests
 {
-    [Theory]
-    [InlineData(1.0)]
-    [InlineData(1.25)]
-    [InlineData(1.5)]
-    [InlineData(2.0)]
-    public void Transform_maps_there_and_back(double scale)
-    {
-        // A monitor to the left of and above the primary one.
-        var transform = new OverlayTransform(new PixelRect(-1920, -300, 800, 600), scale);
-        var word = new PixelRect(-1870, -200, 90, 30);
-
-        var local = transform.ToOverlay(word);
-
-        Assert.True(local.IsCloseTo(new PixelRect(50 / scale, 100 / scale, 90 / scale, 30 / scale), 1e-9));
-        Assert.True(transform.ToScreen(local).IsCloseTo(word, 1e-9));
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void Transform_rejects_impossible_scales(double scale) =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => new OverlayTransform(default, scale));
-
     [Fact]
     public void Intersect_returns_the_common_area()
     {

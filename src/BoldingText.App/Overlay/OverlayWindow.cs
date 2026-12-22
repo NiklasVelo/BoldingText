@@ -1,30 +1,40 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Interop;
 using System.Windows.Media;
 using BoldingText.App.Interop;
 using BoldingText.Core.Geometry;
-using BoldingText.Core.Layout;
+using BoldingText.Core.Tracking;
 
 namespace BoldingText.App.Overlay;
 
 /// <summary>
-/// The transparent window above the text. If it has an owner, Windows keeps it directly above that window, below
-/// everything that covers it, and hides both together. Above other programs it has none, and
-/// <see cref="PageOverlay"/> keeps it in place.
+/// The transparent window above the text. It has no owner: if it belonged to a window of another program, Windows would
+/// join the input of both. <see cref="PageOverlay"/> keeps it in place.
 /// </summary>
 internal sealed class OverlayWindow : Window
 {
     /// <summary>All open overlays. The order of windows is also asked for on worker threads.</summary>
     private static readonly ConcurrentDictionary<nint, bool> Open = [];
 
-    private readonly SceneView _view = new();
+    private static readonly Lock Taking = new();
+
+    /// <summary>
+    /// If the overlays are shown in screenshots, they stay in them for at least this long at a time. Otherwise, a program
+    /// that takes pictures could miss them for as long as this app has much to do.
+    /// </summary>
+    private static readonly TimeSpan ShownTime = TimeSpan.FromMilliseconds(120);
+
+    private static volatile bool _showInScreenshots;
+    private static long _shownSince;
+
+    private readonly WordsView _view = new();
     private nint _handle;
 
-    public OverlayWindow(Window? owner = null)
+    public OverlayWindow()
     {
-        Owner = owner;
         Title = string.Empty;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -38,45 +48,114 @@ internal sealed class OverlayWindow : Window
         Width = 1;
         Height = 1;
         Content = _view;
+        DpiChanged += (_, e) => _view.SetScale(e.NewDpi.DpiScaleX);
     }
 
     public nint Handle => _handle;
 
+    /// <summary>
+    /// Whether Windows can keep the overlay out of the pictures this app takes. Without that, it would have to disappear for
+    /// each of them.
+    /// </summary>
+    public static bool IsSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
+
+    /// <summary>
+    /// Whether Windows has done so for this one. If not, the app would take its own drawing for the original.
+    /// </summary>
+    public bool CanBeLeftOut { get; private set; }
+
     /// <summary>Whether a window is an overlay of this app. Can be asked on any thread.</summary>
     public static bool IsOverlay(nint window) => Open.ContainsKey(window);
 
-    /// <summary>Whether anything is drawn.</summary>
-    public bool IsDrawn => _view.IsDrawn;
+    /// <summary>
+    /// Normally, overlays are never in any picture of the screen. If the user wants them in screenshots, they are left out
+    /// only for the moments in which this app takes its own.
+    /// </summary>
+    public static void ShowInScreenshots(bool show)
+    {
+        lock (Taking)
+        {
+            _showInScreenshots = show;
+            foreach (var window in Open.Keys)
+            {
+                NativeMethods.SetLeftOutOfPictures(window, !show);
+            }
+        }
+    }
 
-    public double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
+    /// <summary>Takes a picture of the screen in which no overlay can be seen. Nothing changes for the user.</summary>
+    public static T WithoutOverlays<T>(Func<T> take)
+    {
+        if (!_showInScreenshots)
+        {
+            return take();
+        }
+
+        // Not while holding the lock: the UI thread needs it to open an overlay.
+        if (ShownTime - Stopwatch.GetElapsedTime(Interlocked.Read(ref _shownSince)) is var rest && rest > TimeSpan.Zero)
+        {
+            Thread.Sleep(rest);
+        }
+
+        lock (Taking)
+        {
+            var windows = Open.Keys.ToList();
+            try
+            {
+                windows.ForEach(window => NativeMethods.SetLeftOutOfPictures(window, true));
+
+                // The first picture may already have been under way.
+                NativeMethods.WaitForNextPicture();
+                NativeMethods.WaitForNextPicture();
+                return take();
+            }
+            finally
+            {
+                windows.ForEach(window => NativeMethods.SetLeftOutOfPictures(window, !_showInScreenshots));
+                Interlocked.Exchange(ref _shownSince, Stopwatch.GetTimestamp());
+            }
+        }
+    }
 
     /// <summary>Moves the window to a place given in physical pixels.</summary>
     public void Place(PixelRect bounds) => NativeMethods.Place(_handle, bounds.Round());
 
-    public void ShowScene(OverlayScene scene, WordRenderer renderer)
+    /// <summary>
+    /// Shows the window again after <see cref="Window.Hide"/>. Windows can forget meanwhile that it is to be left out of
+    /// pictures.
+    /// </summary>
+    public void Reappear()
     {
-        Place(scene.ScreenBounds);
-        _view.Set(context =>
+        lock (Taking)
         {
-            foreach (var word in scene.Words)
-            {
-                renderer.Draw(context, word, scene.FontSize);
-            }
-        });
+            Show();
+            NativeMethods.SetLeftOutOfPictures(_handle, !_showInScreenshots);
+        }
     }
 
-    public void ShowDrawing(Drawing drawing) => _view.Set(context => context.DrawDrawing(drawing));
-
-    /// <summary>Makes the window fully transparent. It stays open, which avoids any effect on focus and order.</summary>
-    public void Clear() => _view.Set(null);
+    /// <summary>
+    /// Shows exactly these words. Everything changes in one step, and what is shown already is not even drawn again.
+    /// </summary>
+    /// <returns>How many words were added, moved or removed.</returns>
+    public int ShowWords(IReadOnlyList<ShownWord> words) => _view.Show(words);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
-        Open[_handle] = true;
         NativeMethods.MakeClickThrough(_handle);
         HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+        _view.SetScale(VisualTreeHelper.GetDpi(this).DpiScaleX);
+        lock (Taking)
+        {
+            CanBeLeftOut = NativeMethods.SetLeftOutOfPictures(_handle, true);
+            if (_showInScreenshots)
+            {
+                NativeMethods.SetLeftOutOfPictures(_handle, false);
+            }
+
+            Open[_handle] = true;
+        }
     }
 
     protected override void OnClosed(EventArgs e)
@@ -104,11 +183,16 @@ internal sealed class OverlayWindow : Window
         }
     }
 
-    private sealed class SceneView : FrameworkElement
+    /// <summary>
+    /// One visual per word. A word that moves only gets another offset, so scrolling draws nothing anew. Places are in
+    /// physical pixels from the corner of the window.
+    /// </summary>
+    private sealed class WordsView : FrameworkElement
     {
-        private Action<DrawingContext>? _draw;
+        private readonly ContainerVisual _root = new();
+        private readonly Dictionary<WordDrawing, DrawingVisual> _visuals = new(ReferenceEqualityComparer.Instance);
 
-        public SceneView()
+        public WordsView()
         {
             IsHitTestVisible = false;
             ClipToBounds = true;
@@ -116,21 +200,55 @@ internal sealed class OverlayWindow : Window
 
             // Transparent windows fall back to grey text; behind every word there is a solid mask, so this is safe.
             RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
+            AddVisualChild(_root);
         }
 
-        public bool IsDrawn => _draw is not null;
+        protected override int VisualChildrenCount => 1;
 
-        public void Set(Action<DrawingContext>? draw)
+        public void SetScale(double scale) => _root.Transform = new ScaleTransform(1 / scale, 1 / scale);
+
+        public int Show(IReadOnlyList<ShownWord> words)
         {
-            if (draw is null && _draw is null)
+            var changes = 0;
+            var gone = new Dictionary<WordDrawing, DrawingVisual>(_visuals, ReferenceEqualityComparer.Instance);
+            foreach (var word in words)
             {
-                return;
+                var offset = new Vector(word.X, word.Y);
+                if (!gone.Remove(word.Drawing) || !_visuals.TryGetValue(word.Drawing, out var visual))
+                {
+                    if (_visuals.ContainsKey(word.Drawing) || PageRenderer.Find(word.Drawing) is not { } drawing)
+                    {
+                        continue;
+                    }
+
+                    visual = new DrawingVisual();
+                    using (var context = visual.RenderOpen())
+                    {
+                        context.DrawDrawing(drawing);
+                    }
+
+                    visual.Offset = offset;
+                    _visuals[word.Drawing] = visual;
+                    _root.Children.Add(visual);
+                    changes++;
+                }
+                else if (visual.Offset != offset)
+                {
+                    visual.Offset = offset;
+                    changes++;
+                }
             }
 
-            _draw = draw;
-            InvalidateVisual();
+            foreach (var (drawing, visual) in gone)
+            {
+                _root.Children.Remove(visual);
+                _visuals.Remove(drawing);
+                changes++;
+            }
+
+            return changes;
         }
 
-        protected override void OnRender(DrawingContext drawingContext) => _draw?.Invoke(drawingContext);
+        protected override Visual GetVisualChild(int index) => _root;
     }
 }

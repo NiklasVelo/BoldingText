@@ -7,72 +7,33 @@ namespace BoldingText.Core.Tests;
 public class TargetChooserTests
 {
     private static readonly PixelRect Area = new(0, 0, 100, 100);
-    private static readonly ElementFacts Page = new(ElementKind.Document, true, false, false, Area, false);
-    private static readonly ElementFacts AddressBar = new(ElementKind.Edit, true, false, false, Area, true);
+    private static readonly ElementFacts Page = new(ElementKind.Document, true, false, Area, false);
+    private static readonly ElementFacts AddressBar = new(ElementKind.Edit, true, false, Area, true);
 
     [Fact]
     public void Prefers_the_page_to_a_focused_address_bar() =>
-        Assert.Equal(1, TargetChooser.Choose([AddressBar, Page]));
+        Assert.Equal(1, TargetChooser.Choose([AddressBar, Page], Area));
 
     [Fact]
     public void Prefers_the_focused_page() =>
-        Assert.Equal(1, TargetChooser.Choose([Page, Page with { HasFocus = true }, Page]));
+        Assert.Equal(1, TargetChooser.Choose([Page, Page with { HasFocus = true }, Page], Area));
 
     [Fact]
     public void Takes_an_edit_field_if_there_is_no_page() =>
-        Assert.Equal(1, TargetChooser.Choose([Page with { IsOffscreen = true }, AddressBar]));
+        Assert.Equal(1, TargetChooser.Choose([Page with { IsOffscreen = true }, AddressBar], Area));
 
     [Fact]
-    public void Never_takes_a_possible_password_field_or_something_unreadable() => Assert.Equal(-1, TargetChooser.Choose(
+    public void Never_takes_something_unreadable() => Assert.Equal(-1, TargetChooser.Choose(
     [
-        Page with { IsPassword = true },
-        Page with { IsPassword = null },
         Page with { HasText = false },
         Page with { Bounds = default },
         Page with { Kind = ElementKind.Other, HasFocus = true },
-    ]));
-}
-
-public class ToggleDecisionTests
-{
-    [Theory]
-    [InlineData(7, false, 0, ToggleAction.Start)]
-    [InlineData(7, false, 8, ToggleAction.Start)]
-    [InlineData(7, false, 7, ToggleAction.Stop)]
-    [InlineData(1, false, 0, ToggleAction.ToggleOwnWindow)]
-    [InlineData(1, false, 7, ToggleAction.ToggleOwnWindow)]
-    [InlineData(0, false, 0, ToggleAction.ReportNoWindow)]
-    [InlineData(5, true, 0, ToggleAction.ReportNoWindow)]
-    [InlineData(5, true, 7, ToggleAction.Stop)]
-    public void Depends_on_the_window_in_front(int active, bool isShell, int current, ToggleAction expected) =>
-        Assert.Equal(expected, ToggleDecision.Decide(active, isShell, own: 1, current));
-}
-
-public class FollowDecisionTests
-{
-    private static readonly FrontWindow Other = new(7, 7, IsOwn: false, IsShell: false, IsShown: true);
+    ],
+    Area));
 
     [Fact]
-    public void Follows_to_another_program()
-    {
-        Assert.True(FollowDecision.ShouldMoveTo(true, Other, current: 0));
-        Assert.True(FollowDecision.ShouldMoveTo(true, Other, current: 8));
-    }
-
-    [Fact]
-    public void Stays_where_it_is_if_there_is_no_reason_to_move()
-    {
-        Assert.False(FollowDecision.ShouldMoveTo(false, Other, current: 8));
-        Assert.False(FollowDecision.ShouldMoveTo(true, Other, current: 7));
-        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsOwn = true }, current: 8));
-        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsShell = true }, current: 8));
-        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { IsShown = false }, current: 8));
-        Assert.False(FollowDecision.ShouldMoveTo(true, default, current: 8));
-    }
-
-    [Fact]
-    public void Stays_while_a_dialog_of_the_window_is_in_front() =>
-        Assert.False(FollowDecision.ShouldMoveTo(true, Other with { RootOwner = 8 }, current: 8));
+    public void A_small_field_does_not_stand_for_the_whole_window() =>
+        Assert.Equal(-1, TargetChooser.Choose([AddressBar], new PixelRect(0, 0, 300, 300)));
 }
 
 public class StackingTests
@@ -122,21 +83,122 @@ public class StackingTests
     }
 
     [Fact]
-    public void Only_what_becomes_visible_matters()
+    public void Knows_what_lies_above_a_window()
     {
-        PixelRect[] before = [new(10, 10, 20, 20)];
-        Assert.False(Stacking.IsUncovered(before, before));
-        Assert.False(Stacking.IsUncovered([], before));
-        Assert.False(Stacking.IsUncovered(before, [new PixelRect(0, 0, 90, 90)]));
-        Assert.True(Stacking.IsUncovered(before, []));
-        Assert.True(Stacking.IsUncovered(before, [new PixelRect(15, 10, 20, 20)]));
+        StackedWindow[] all = [Window(1), Window(2), Window(3)];
+        Assert.Equal([2, 1], Stacking.Above(all, 3).Select(window => (int)window.Handle));
+        Assert.Empty(Stacking.Above(all, 1));
     }
 
     [Fact]
-    public void Slow_programs_are_checked_less_often()
+    public void Several_windows_can_hide_another_one_together()
     {
-        var minimum = TimeSpan.FromMilliseconds(75);
-        Assert.Equal(minimum, CheckPacing.RestAfter(TimeSpan.FromMilliseconds(2), minimum));
-        Assert.Equal(TimeSpan.FromMilliseconds(1800), CheckPacing.RestAfter(TimeSpan.FromMilliseconds(200), minimum));
+        var area = new PixelRect(0, 0, 100, 100);
+        var left = new PixelRect(-10, -10, 70, 200);
+        Assert.False(Stacking.IsHidden(area, []));
+        Assert.False(Stacking.IsHidden(area, [left]));
+        Assert.True(Stacking.IsHidden(area, [left, new PixelRect(50, 0, 80, 100)]));
+        Assert.False(Stacking.IsHidden(area, [left, new PixelRect(50, 0, 80, 99)]));
+        Assert.False(Stacking.IsHidden(area, [new PixelRect(10, 10, 80, 80)]));
     }
+}
+
+public class CoveringTests
+{
+    [Fact]
+    public void Notices_that_a_menu_is_gone()
+    {
+        PixelRect[] menu = [new(10, 10, 50, 80)];
+        Assert.True(Stacking.AreStillCovered([], menu));
+        Assert.True(Stacking.AreStillCovered(menu, [new PixelRect(0, 0, 200, 200)]));
+        Assert.False(Stacking.AreStillCovered(menu, []));
+        Assert.False(Stacking.AreStillCovered(menu, [new PixelRect(12, 10, 50, 80)]));
+    }
+}
+
+public class WindowChooserTests
+{
+    private static WindowFacts Program(int handle, double left = 0, double width = 500) => new(
+        new StackedWindow(handle, true, new PixelRect(left, 0, width, 400)),
+        IsOwn: false, IsShell: false, IsTool: false, HasCaption: true, HasOwner: false);
+
+    private static int[] Choose(int front, params WindowFacts[] windows) =>
+        [.. WindowChooser.Choose(windows, front).Select(window => (int)window)];
+
+    [Fact]
+    public void Takes_all_windows_on_all_monitors_and_begins_with_the_one_in_front() => Assert.Equal(
+        [3, 1, 2], Choose(3, Program(1, -1920), Program(2, 600), Program(3, 2000)));
+
+    [Fact]
+    public void Leaves_out_the_desktop_own_windows_menus_and_helpers()
+    {
+        var other = Program(1);
+        Assert.Empty(Choose(
+            1,
+            other with { IsOwn = true },
+            other with { IsShell = true },
+            other with { IsTool = true },
+            other with { HasOwner = true, HasCaption = false }, // A menu.
+            Program(1, width: 80),
+            other with { Window = other.Window with { IsVisible = false } }));
+        Assert.Equal([1], Choose(1, other with { HasOwner = true })); // A dialog.
+        Assert.Equal([1], Choose(1, other with { HasCaption = false })); // A game that fills the screen.
+    }
+
+    [Fact]
+    public void Leaves_out_what_nobody_can_see()
+    {
+        Assert.Equal([1], Choose(1, Program(1), Program(2)));
+        Assert.Equal([1, 2], Choose(1, Program(1), Program(2, 100)));
+
+        // A layer of another program that lets clicks through hides nothing, and is nothing to read either.
+        var layer = Program(9);
+        Assert.Equal([1], Choose(1, layer with { Window = layer.Window with { IsOverlay = true } }, Program(1)));
+    }
+
+    [Fact]
+    public void Keeps_the_one_in_front_if_there_are_too_many()
+    {
+        var chosen = Choose(30, [.. Enumerable.Range(1, 30).Select(i => Program(i, i * 600))]);
+        Assert.Equal(WindowChooser.MaximumWindows, chosen.Length);
+        Assert.Equal(30, chosen[0]);
+    }
+}
+
+public class PacingTests
+{
+    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly UnreadContent Resting = new(new PixelRect(0, 0, 16, 16), false);
+    private static readonly UnreadContent Moving = new(default, true);
+
+    [Fact]
+    public void Looks_most_often_at_the_window_in_front_while_it_changes()
+    {
+        TimeSpan Rest(bool isFront, double sinceChange, double sinceInput, double duration = 0) =>
+            Pacing.RestAfterLook(duration * Second, isFront, sinceChange * Second, sinceInput * Second);
+
+        Assert.True(Rest(true, 0.1, 0) < Rest(true, 9, 0));
+        Assert.True(Rest(true, 9, 0) < Rest(true, 9, 9));
+        Assert.True(Rest(true, 9, 9) < Rest(false, 9, 0));
+        Assert.True(Rest(false, 0.1, 0) < Rest(false, 9, 0));
+        Assert.Equal(Second, Rest(true, 0.1, 0, duration: 1));
+    }
+
+    [Fact]
+    public void Reads_soon_what_rests_and_seldom_what_never_does()
+    {
+        Assert.True(Pacing.IsReadingDue(Resting, 0.1 * Second, 0.05 * Second, isFront: true));
+        Assert.False(Pacing.IsReadingDue(Resting, 0.1 * Second, 0.05 * Second, isFront: false));
+        Assert.False(Pacing.IsReadingDue(Resting, 0.1 * Second, Second, isFront: true)); // A slow program.
+        Assert.False(Pacing.IsReadingDue(Moving, Second, 0.1 * Second, isFront: true));
+        Assert.True(Pacing.IsReadingDue(Moving, 2 * Second, 0.1 * Second, isFront: true));
+        Assert.False(Pacing.IsReadingDue(Moving, 2 * Second, Second, isFront: true));
+        Assert.False(Pacing.IsReadingDue(default, 100 * Second, default, isFront: true));
+    }
+}
+
+public class ProductInfoTests
+{
+    [Fact]
+    public void Display_name_comes_from_the_build() => Assert.Equal("BoldingText", ProductInfo.DisplayName);
 }

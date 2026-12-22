@@ -6,7 +6,10 @@ namespace BoldingText.Core.Tracking;
 /// <param name="Handle">The window.</param>
 /// <param name="IsVisible">Whether Windows shows it. Its content can still be fully transparent.</param>
 /// <param name="Bounds">Its place on screen.</param>
-/// <param name="IsOverlay">Whether it is an overlay of this app, above whichever window.</param>
+/// <param name="IsOverlay">
+/// Whether it only lies above others without hiding them: an overlay of this app above whichever window, or one of another
+/// program that lets clicks through.
+/// </param>
 public readonly record struct StackedWindow(nint Handle, bool IsVisible, PixelRect Bounds, bool IsOverlay = false);
 
 /// <summary>
@@ -54,12 +57,52 @@ public static class Stacking
         IEnumerable<StackedWindow> aboveTarget, nint overlay, PixelRect page) =>
         [.. FindCovering(aboveTarget, overlay, page).Select(window => window.Bounds.Intersect(page))];
 
+    /// <summary>The windows above another one, starting directly above it.</summary>
+    /// <param name="all">All windows from the top one to the lowest.</param>
+    /// <param name="target">The window.</param>
+    public static IReadOnlyList<StackedWindow> Above(IReadOnlyList<StackedWindow> all, nint target)
+    {
+        ArgumentNullException.ThrowIfNull(all);
+        return [.. all.TakeWhile(window => window.Handle != target).Reverse()];
+    }
+
     /// <summary>
-    /// Whether something that was covered can be seen now. Its words were left out and have to be added.
+    /// Whether everything that was covered still is. If not, nobody has compared the words there with the last picture.
     /// </summary>
-    public static bool IsUncovered(IReadOnlyList<PixelRect> before, IReadOnlyList<PixelRect> now)
+    public static bool AreStillCovered(IReadOnlyList<PixelRect> before, IReadOnlyList<PixelRect> now)
     {
         ArgumentNullException.ThrowIfNull(before);
-        return before.Any(old => !now.Any(area => area.Intersect(old).IsCloseTo(old, 1)));
+        return before.All(area => IsHidden(area, now));
+    }
+
+    /// <summary>Whether nothing of an area can be seen below the others.</summary>
+    public static bool IsHidden(PixelRect area, IReadOnlyList<PixelRect> covering)
+    {
+        ArgumentNullException.ThrowIfNull(covering);
+        var parts = new List<PixelRect> { area };
+        foreach (var cover in covering)
+        {
+            parts = [.. parts.SelectMany(part => Subtract(part, cover))];
+        }
+
+        return parts.TrueForAll(part => part.IsEmpty);
+    }
+
+    private static IEnumerable<PixelRect> Subtract(PixelRect area, PixelRect cover)
+    {
+        var hidden = area.Intersect(cover);
+        if (hidden.IsEmpty)
+        {
+            return [area];
+        }
+
+        PixelRect[] rest =
+        [
+            area with { Height = hidden.Top - area.Top },
+            area with { Top = hidden.Bottom, Height = area.Bottom - hidden.Bottom },
+            hidden with { Left = area.Left, Width = hidden.Left - area.Left },
+            hidden with { Left = hidden.Right, Width = area.Right - hidden.Right },
+        ];
+        return rest.Where(part => !part.IsEmpty);
     }
 }

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BoldingText.App.Overlay;
 using BoldingText.Core.Geometry;
-using BoldingText.Core.Regions;
 using BoldingText.Core.Targets;
 using BoldingText.Core.Tracking;
 
@@ -17,13 +16,7 @@ internal static class NativeMethods
     public const int MaNoActivate = 3;
 
     public const uint EventSystemForeground = 0x0003;
-    public const uint EventObjectReorder = 0x8004;
     public const uint EventObjectLocationChange = 0x800B;
-    public const uint EventObjectNameChange = 0x800C;
-    public const uint EventObjectValueChange = 0x800E;
-    public const uint EventObjectContentScrolled = 0x8015;
-    public const int ObjectCaret = -8;
-    public const int ObjectCursor = -9;
 
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x00000020;
@@ -32,9 +25,12 @@ internal static class NativeMethods
     private const long WsExNoActivate = 0x08000000;
 
     private const long WsExTopmost = 0x00000008;
+    private const int GwlStyle = -16;
+    private const long WsCaption = 0x00C00000;
 
     private const uint GwHwndPrevious = 3;
-    private const uint GaRootOwner = 3;
+    private const uint GwOwner = 4;
+    private const uint LeftOutOfPictures = 0x11;
     private const int DwmwaCloaked = 14;
 
     private const uint SwpNoSize = 0x0001;
@@ -97,36 +93,52 @@ internal static class NativeMethods
         }
     }
 
-    /// <summary>The windows above a window, starting directly above it.</summary>
-    public static IEnumerable<StackedWindow> GetWindowsAbove(nint window)
+    /// <summary>All windows that can be seen, from the top one to the lowest.</summary>
+    public static IReadOnlyList<StackedWindow> GetWindows()
     {
-        // The order can change meanwhile; the limit rules out an endless walk.
-        var above = GetWindow(window, GwHwndPrevious);
-        for (var count = 0; above != 0 && count < 2000; count++)
+        var found = new List<StackedWindow>();
+        EnumWindows(
+            (window, _) =>
+            {
+                if (IsShown(window) && GetBounds(window) is { IsEmpty: false } bounds)
+                {
+                    found.Add(new StackedWindow(window, true, bounds, IsLayer(window)));
+                }
+
+                return true;
+            },
+            0);
+        return found;
+
+        // Some programs lay a window over the whole screen through which everything can be seen and clicked. This app does.
+        static bool IsLayer(nint window)
         {
-            var bounds = GetBounds(above) ?? default;
-            yield return new StackedWindow(
-                above, IsShown(above) && !bounds.IsEmpty, bounds, OverlayWindow.IsOverlay(above));
-            above = GetWindow(above, GwHwndPrevious);
+            const long layer = WsExLayered | WsExTransparent;
+            return OverlayWindow.IsOverlay(window)
+                || ((GetWindowLongPtr(window, GwlExStyle) & layer) == layer && !IsOwn(window));
         }
     }
+
+    /// <param name="window">A window from <see cref="GetWindows"/>.</param>
+    /// <param name="sample">The window of this app with the sample text, or 0. It is treated like that of another program.</param>
+    public static WindowFacts Describe(StackedWindow window, nint sample) => new(
+        window,
+        IsOwn(window.Handle) && window.Handle != sample,
+        IsShell(window.Handle),
+        (GetWindowLongPtr(window.Handle, GwlExStyle) & (nint)WsExToolWindow) != 0,
+        (GetWindowLongPtr(window.Handle, GwlStyle) & (nint)WsCaption) == (nint)WsCaption,
+        GetWindow(window.Handle, GwOwner) != 0);
 
     /// <summary>Whether a window can be seen: not hidden, not minimised, not on another virtual desktop.</summary>
     public static bool IsShown(nint window) => IsWindowVisible(window)
         && !IsIconic(window)
         && !(DwmGetWindowAttribute(window, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0);
 
-    public static FrontWindow DescribeFront()
+    public static bool IsOwn(nint window)
     {
-        var window = GetForegroundWindow();
         _ = GetWindowThreadProcessId(window, out var process);
-        return new FrontWindow(
-            window, GetAncestor(window, GaRootOwner), process == Environment.ProcessId, IsShell(window), IsShown(window));
+        return process == Environment.ProcessId;
     }
-
-    /// <summary>Tells a window from a later one with the same number; null if it is closed.</summary>
-    public static WindowId? GetId(nint window) =>
-        GetWindowThreadProcessId(window, out var process) != 0 ? new WindowId(window, process) : null;
 
     /// <summary>Time since the last input from keyboard, mouse or touch, in any program.</summary>
     public static TimeSpan GetTimeSinceInput()
@@ -140,7 +152,7 @@ internal static class NativeMethods
     }
 
     /// <summary>Whether the window belongs to the desktop: the taskbar, the start menu, the task switcher.</summary>
-    public static bool IsShell(nint window) => GetClass(window) is
+    private static bool IsShell(nint window) => GetClass(window) is
         "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
         or "TopLevelWindowForOverflowXamlIsland" or "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame"
         or "ForegroundStaging" or "Windows.UI.Core.CoreWindow";
@@ -188,19 +200,19 @@ internal static class NativeMethods
             : default;
     }
 
-    /// <summary>All monitors together.</summary>
-    public static PixelRect GetVirtualScreen()
-    {
-        const int left = 76, top = 77, width = 78, height = 79;
-        return new PixelRect(GetSystemMetrics(left), GetSystemMetrics(top), GetSystemMetrics(width), GetSystemMetrics(height));
-    }
+    /// <summary>
+    /// Keeps a window of this app out of all pictures of the screen, or shows it in them again. People see it in any case.
+    /// </summary>
+    /// <returns>False if Windows cannot do that.</returns>
+    public static bool SetLeftOutOfPictures(nint window, bool isLeftOut) =>
+        SetWindowDisplayAffinity(window, isLeftOut ? LeftOutOfPictures : 0);
 
-    /// <summary>The place of the mouse pointer in physical pixels.</summary>
-    public static (double X, double Y) GetPointer() => GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+    /// <summary>Waits until Windows has put the next picture on the screen.</summary>
+    public static void WaitForNextPicture() => _ = DwmFlush();
 
     /// <summary>
-    /// Whether a program has asked Windows to keep its window out of pictures of the screen. Windows does not answer for
-    /// every window; the picture is black then, so there is nothing to read in it either.
+    /// Whether a program has asked Windows to keep its window out of pictures of the screen. Then there is nothing to read
+    /// in them, or something else that lies behind it.
     /// </summary>
     public static bool IsKeptOutOfPictures(nint window) =>
         GetWindowDisplayAffinity(window, out var affinity) && affinity != 0;
@@ -210,10 +222,6 @@ internal static class NativeMethods
         var dpi = GetDpiForWindow(window);
         return dpi == 0 ? 1 : dpi / 96.0;
     }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool SetForegroundWindow(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -250,11 +258,17 @@ internal static class NativeMethods
     private static extern bool GetClientRect(nint window, out NativeRect rect);
 
     [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    private delegate bool WindowCallback(nint window, nint parameter);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out NativePoint point);
+    private static extern bool EnumWindows(WindowCallback callback, nint parameter);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -305,9 +319,6 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DestroyIcon(nint icon);
-
-    [DllImport("user32.dll")]
-    private static extern nint GetAncestor(nint window, uint relation);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

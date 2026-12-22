@@ -8,6 +8,9 @@ namespace BoldingText.Core.Layout;
 /// </summary>
 public static class EmphasisFitter
 {
+    /// <summary>Words that would have to be narrower than this stay as they are in the original.</summary>
+    public const double MinimumHorizontalScale = 0.7;
+
     private const int StepPercent = 5;
 
     /// <param name="text">A word, or several with their punctuation.</param>

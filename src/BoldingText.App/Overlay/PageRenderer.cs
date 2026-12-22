@@ -1,10 +1,12 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BoldingText.Core.Formatting;
 using BoldingText.Core.Imaging;
 using BoldingText.Core.Layout;
+using BoldingText.Core.Tracking;
 
 namespace BoldingText.App.Overlay;
 
@@ -15,6 +17,9 @@ namespace BoldingText.App.Overlay;
 internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
 {
     private static readonly Lazy<Dictionary<string, FontFamily>> Families = new(FindFamilies);
+
+    /// <summary>The finished drawings, for as long as somebody has the words.</summary>
+    private static readonly ConditionalWeakTable<WordDrawing, Drawing> Finished = [];
 
     private readonly Dictionary<Rgb, Brush> _brushes = [];
 
@@ -34,8 +39,19 @@ internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
             bottom);
     }
 
-    /// <summary>Draws a scene for an overlay with the given scale. The result can be used on any thread.</summary>
-    public Drawing Draw(PageScene scene, double overlayScale)
+    /// <summary>The finished drawing of a word, usable on any thread.</summary>
+    public static Drawing? Find(WordDrawing word) => Finished.TryGetValue(word, out var drawing) ? drawing : null;
+
+    /// <summary>Draws the words, each for itself, in the pixels of their window.</summary>
+    public void Draw(IEnumerable<ShownWord> words)
+    {
+        foreach (var word in words)
+        {
+            Finished.AddOrUpdate(word.Drawing, Draw(word.Drawing));
+        }
+    }
+
+    private DrawingGroup Draw(WordDrawing word)
     {
         var drawing = new DrawingGroup();
 
@@ -43,10 +59,7 @@ internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
         RenderOptions.SetBitmapScalingMode(drawing, BitmapScalingMode.NearestNeighbor);
         using (var context = drawing.Open())
         {
-            // From screen pixels to the units of the overlay.
-            context.PushTransform(new MatrixTransform(
-                1 / overlayScale, 0, 0, 1 / overlayScale, -scene.Bounds.Left / overlayScale, -scene.Bounds.Top / overlayScale));
-            foreach (var chunk in scene.Chunks)
+            if (word.Chunk is { } chunk)
             {
                 var mask = chunk.Mask;
                 context.DrawRectangle(
@@ -58,15 +71,13 @@ internal sealed class PageRenderer(FontWeight emphasisWeight) : IPageMeasurer
                 context.Pop();
             }
 
-            foreach (var (area, pixels) in scene.Patches)
+            foreach (var (area, pixels) in word.Patches)
             {
                 var image = BitmapSource.Create(
-                    (int)area.Width, (int)area.Height, 96, 96, PixelFormats.Bgr32, null, pixels, (int)area.Width * 4);
+                    (int)area.Width, (int)area.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, (int)area.Width * 4);
                 image.Freeze();
                 context.DrawImage(image, new Rect(area.Left, area.Top, area.Width, area.Height));
             }
-
-            context.Pop();
         }
 
         drawing.Freeze();

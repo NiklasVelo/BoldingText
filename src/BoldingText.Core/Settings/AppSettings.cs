@@ -30,14 +30,10 @@ public sealed record AppSettings
     public Shortcut Shortcut { get; init; } = Shortcut.Default;
 
     /// <summary>
-    /// Chooses an area of the screen and lifts it again. Windows gives a shortcut away only once, so if both are the same,
-    /// <see cref="Shortcut"/> keeps it and this one becomes another.
+    /// Whether screenshots and shared screens show the emphasis. Normally they do not, because the app keeps it out of the
+    /// pictures it takes itself; see docs/architecture.md.
     /// </summary>
-    public Shortcut RegionShortcut
-    {
-        get => field != Shortcut ? field : Shortcut.RegionDefaults.First(other => other != Shortcut);
-        init;
-    } = Shortcut.RegionDefaults[0];
+    public bool ShowInScreenshots { get; init; }
 
     public EmphasisOptions Emphasis => new() { Percent = Percent };
 }

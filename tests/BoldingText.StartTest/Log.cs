@@ -4,8 +4,8 @@ using System.IO;
 namespace BoldingText.StartTest;
 
 /// <summary>
-/// Writes to the console and to a file at once. Never contains text read from the screen. The log is public, so the
-/// password of the test page and personal folder names are replaced should they ever turn up in an error message.
+/// Writes to the console and to a file at once. Never contains text read from the screen. The log is public, so
+/// personal folder names are replaced should they ever turn up in an error message.
 /// </summary>
 internal sealed class Log(string path)
 {
@@ -16,7 +16,6 @@ internal sealed class Log(string path)
     [
         .. new[]
         {
-            (TestPage.Secret, "[password]"),
             (Path.TrimEndingDirectorySeparator(Path.GetTempPath()), "[temp]"),
             (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "[user]"),
         }.Where(entry => entry.Item1.Length > 0),

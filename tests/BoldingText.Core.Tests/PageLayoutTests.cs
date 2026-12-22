@@ -18,12 +18,12 @@ public class PageLayoutTests
     private readonly Canvas _canvas = new(Page, White);
 
     private PageScene Arrange(
-        IReadOnlyList<TextRun> runs, IReadOnlyList<PixelRect>? covered = null, IReadOnlyList<PixelRect>? secret = null,
+        IReadOnlyList<TextRun> runs, IReadOnlyList<PixelRect>? covered = null,
         PixelRect caret = default,
         int percent = EmphasisOptions.DefaultPercent,
         double boldness = 0.2) =>
         PageLayout.Arrange(
-            new PageContent(new PageState(Page, []), runs, secret ?? [], new PageMarks(Page, [])),
+            new PageContent(Page, runs, []),
             _canvas.ToImage(),
             covered ?? [],
             caret,
@@ -209,7 +209,6 @@ public class PageLayoutTests
         var scene = Arrange([Draw("covered line"), Draw("free line", 100)], [new PixelRect(0, 0, 300, 60)]);
         Assert.Equal(["free", "line"], scene.Chunks.Select(chunk => chunk.Text));
         Assert.Equal(2, scene.Report[SkipReason.Covered]);
-        Assert.False(scene.Report.LooksUnfinished);
     }
 
     [Theory]
@@ -245,12 +244,12 @@ public class PageLayoutTests
             var window = new PixelRect(left, 55, 83, 5);
             canvas.Fill(window, new Rgb(0, 0, 0));
             PageScene Find(IReadOnlyList<PixelRect> covered) => PageLayout.Arrange(
-                new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
+                new PageContent(Page, [run], []),
                 canvas.ToImage(), covered, default, 1, EmphasisOptions.Default, new BlockFont());
             var all = new Canvas(Page, White);
             all.Draw(text, 70, 50, Black, extraSpace);
             var places = PageLayout.Arrange(
-                new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
+                new PageContent(Page, [run], []),
                 all.ToImage(), [], default, 1, EmphasisOptions.Default, new BlockFont()).Chunks.ToDictionary(chunk => chunk.Text, chunk => chunk.Left);
 
             var scene = Find([window]);
@@ -280,30 +279,6 @@ public class PageLayoutTests
     }
 
     [Fact]
-    public void Stays_in_the_selected_area()
-    {
-        var runs = new[] { Draw("The quick brown fox"), Draw("jumps over it", 100) };
-        PageScene In(PixelRect? region) => PageLayout.Arrange(
-            new PageContent(new PageState(Page, []), runs, [], new PageMarks(Page, [])),
-            _canvas.ToImage(), [], default, 1, EmphasisOptions.Default, new BlockFont(), region);
-
-        // Cuts through "brown", which starts at 170.
-        var scene = In(new PixelRect(0, 0, 190, 90));
-        Assert.Equal(["The", "quick"], scene.Chunks.Select(chunk => chunk.Text));
-        Assert.Equal((2, 2, 5), (scene.Report.Shown, scene.Report.Total, scene.Report[SkipReason.Outside]));
-        Assert.Equal(0, In(new PixelRect(400, 0, 100, 90)).Report.Total);
-        Assert.Equal(7, In(null).Report.Shown);
-    }
-
-    [Fact]
-    public void Erases_the_pixels_of_password_fields()
-    {
-        // Even if a program claimed that there is readable text right there, nothing would be found.
-        var run = Draw("secret");
-        Assert.Empty(Arrange([run], secret: [run.Bounds]).Chunks);
-    }
-
-    [Fact]
     public void Extends_low_lines_but_not_into_the_next()
     {
         // Win32 edit controls report the font size as the height, which cuts off descenders.
@@ -325,7 +300,7 @@ public class PageLayoutTests
         {
             var run = Draw("The quick brown fox", look: Look with { FontPoints = points });
             var scene = PageLayout.Arrange(
-                new PageContent(new PageState(Page, []), [run], [], new PageMarks(Page, [])),
+                new PageContent(Page, [run], []),
                 _canvas.ToImage(),
                 [],
                 default,
@@ -427,14 +402,6 @@ public class PageLayoutTests
     }
 
     [Fact]
-    public void Notices_a_picture_taken_too_early()
-    {
-        var run = Draw("one two three four five");
-        _canvas.Fill(Page, White);
-        Assert.True(Arrange([run]).Report.LooksUnfinished);
-    }
-
-    [Fact]
     public void Accepts_the_paler_pixels_of_thin_letters()
     {
         Assert.True(TextColors.IsPlausible(new Rgb(110, 110, 110), White, Black));
@@ -481,6 +448,9 @@ public class PageLayoutTests
             }
         }
 
+        /// <summary>Gives each letter its own bars inside the frame. Otherwise, all look the same.</summary>
+        public bool HasDistinctLetters { get; init; }
+
         public PixelRect Draw(string text, double left, double top, Rgb color, double extraSpace)
         {
             var x = left;
@@ -498,6 +468,13 @@ public class PageLayoutTests
                     Fill(new PixelRect(x + width - 1, top + 2, 2, height), color);
                     Fill(new PixelRect(x + 1, top + 2, width, 2), color);
                     Fill(new PixelRect(x + 1, top + height, width, 2), color);
+                    for (var bar = 0; HasDistinctLetters && bar < 5; bar++)
+                    {
+                        if (((character >> bar) & 1) == 1)
+                        {
+                            Fill(new PixelRect(x + 3, top + 4 + (bar * 2), width - 4, 2), color);
+                        }
+                    }
                 }
 
                 x += Size / 2;

@@ -40,14 +40,50 @@ public sealed class ScreenImage
         }
     }
 
-    /// <summary>Erases an area, so that nothing later can depend on what was there.</summary>
-    public void Blank(PixelRect area)
+    /// <summary>The same picture with places relative to another point, such as the corner of its window.</summary>
+    public ScreenImage Offset(int x, int y) => new(Left + x, Top + y, Width, Height, _pixels);
+
+    /// <summary>Copies a part.</summary>
+    /// <exception cref="ArgumentException">Nothing of the area is in the picture.</exception>
+    public ScreenImage Crop(PixelRect area)
     {
         var part = PixelArea.Around(area, this);
+        if (part.IsEmpty)
+        {
+            throw new ArgumentException("The area lies outside of the picture.", nameof(area));
+        }
+
+        var pixels = new byte[part.Width * part.Height * 4];
         for (var y = part.Top; y < part.Bottom; y++)
         {
-            Array.Clear(_pixels, (((y - Top) * Width) + (part.Left - Left)) * 4, Math.Max(0, part.Width) * 4);
+            GetRow(part.Left, y, part.Width).CopyTo(pixels.AsSpan((y - part.Top) * part.Width * 4));
         }
+
+        return new ScreenImage(part.Left, part.Top, part.Width, part.Height, pixels);
+    }
+
+    /// <summary>The four bytes of each pixel in a part of a row.</summary>
+    public ReadOnlySpan<byte> GetRow(int left, int y, int width) =>
+        _pixels.AsSpan((((y - Top) * Width) + left - Left) * 4, width * 4);
+
+    /// <summary>Whether an area looks exactly the same in another picture of the same place.</summary>
+    public bool IsSameIn(ScreenImage other, PixelArea area)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (other.Bounds != Bounds)
+        {
+            return false;
+        }
+
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            if (!GetRow(area.Left, y, area.Width).SequenceEqual(other.GetRow(area.Left, y, area.Width)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public override string ToString() => $"{nameof(ScreenImage)} ({Width} x {Height})";

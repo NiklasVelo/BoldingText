@@ -6,15 +6,12 @@ namespace BoldingText.StartTest;
 /// <summary>Writes the files that the other programs open. They need no network.</summary>
 internal static class TestPage
 {
-    /// <summary>What stands in every password field of the test. Must not turn up anywhere else.</summary>
-    public const string Secret = "not to be read";
-
     /// <summary>The text file in Notepad: black text.</summary>
     public static IReadOnlyList<ExpectedColor> TextFileColors { get; } = [new("text", 0x000000, 0.005)];
 
     /// <summary>
     /// Parts of the web page from top to bottom, with the colours of the style sheet below. The last ones are drawn
-    /// close to the password field.
+    /// far down.
     /// </summary>
     public static IReadOnlyList<ExpectedColor> WebPageColors { get; } =
     [
@@ -76,13 +73,21 @@ internal static class TestPage
             <p id="gradient">{{GetParagraph(5, 1)}}</p>
             <form>
               <label for="user">User name</label> <input id="user" value="Jane Example">
-              <label for="secret">Password</label> <input id="secret" type="password" value="{{Secret}}">
+              <span id="counter">0</span>
             </form>
             {{rest}}
             <p id="end">The end.</p>
             <script>
               // As if more text had been loaded: one paragraph gets other words, and a new one pushes the rest down.
               document.addEventListener("keydown", event => {
+                // A number that changes ten times a second for three seconds, away from the text.
+                if (event.key === "c") {
+                  let count = 100;
+                  const timer = setInterval(() => {
+                    document.getElementById("counter").textContent = ++count;
+                    if (count >= 130) { clearInterval(timer); }
+                  }, 100);
+                }
                 if (event.key === "n") {
                   const plain = document.getElementById("plain");
                   plain.textContent = "{{GetParagraph(4, 4)}}";

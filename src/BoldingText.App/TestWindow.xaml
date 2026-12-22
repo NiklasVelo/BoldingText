@@ -6,23 +6,7 @@
         Width="820" Height="600" MinWidth="420" MinHeight="320"
         Background="#F3F3F3" FontFamily="Segoe UI" FontSize="14">
   <DockPanel Margin="16">
-    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-      <CheckBox x:Name="EnabledBox" VerticalAlignment="Center" Margin="0,0,20,4"
-                Content="Emphasis in this window" Click="OnEnabledClick" />
-      <TextBlock VerticalAlignment="Center" Margin="0,0,8,4" Text="Read from" />
-      <ComboBox x:Name="TargetBox" Width="130" VerticalAlignment="Center" Margin="0,0,0,4"
-                SelectedIndex="0" AutomationProperties.Name="Element to read from"
-                SelectionChanged="OnTargetChanged">
-        <ComboBoxItem Content="Text" />
-        <ComboBoxItem Content="Password field" />
-      </ComboBox>
-    </WrapPanel>
-    <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Margin="0,12,0,0" TextWrapping="Wrap"
-               AutomationProperties.LiveSetting="Polite" />
-    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-      <TextBlock VerticalAlignment="Center" Margin="0,0,8,0" Text="Password field (must never be read)" />
-      <PasswordBox x:Name="SamplePassword" Padding="4" AutomationProperties.Name="Sample password field" />
-    </DockPanel>
+    <TextBlock x:Name="Hint" DockPanel.Dock="Top" Margin="0,0,0,12" TextWrapping="Wrap" />
     <TextBox x:Name="SampleText" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Visible"
              Padding="12" FontSize="18" Background="White" Foreground="#1A1A1A"
              AutomationProperties.Name="Sample text" />

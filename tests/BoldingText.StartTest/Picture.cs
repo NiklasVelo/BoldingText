@@ -48,13 +48,6 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         return Crop(x - Left, y - Top, Math.Min(right, Left + Width) - x, Math.Min(bottom, Top + Height) - y);
     }
 
-    /// <summary>
-    /// Cuts out an area given by its distance from the corner of the picture. Like <see cref="CropScreen"/>, it allows for
-    /// the frame: text that begins right at the edge of a window lies a pixel outside of its picture.
-    /// </summary>
-    public Picture CropWindow(int left, int top, int right, int bottom) =>
-        CropScreen(Left + left, Top + top, Left + right, Top + bottom);
-
     public Picture Crop(int left, int top, int width, int height)
     {
         if (left < 0 || top < 0 || width <= 0 || height <= 0 || left + width > Width || top + height > Height)
@@ -119,6 +112,34 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         }
 
         return (double)count / (Width * Height);
+    }
+
+    /// <summary>
+    /// Compares a picture of a film with two others of the same place: the emphasised text and the original.
+    /// </summary>
+    /// <returns>
+    /// From 0 (looks like the original) to 1 (emphasised as expected), or null if the picture shows something else, such as
+    /// the text on its way while it is being scrolled.
+    /// </returns>
+    public double? MeasureEmphasis(Picture with, Picture without)
+    {
+        const double sameText = 0.99;
+        var (emphasis, emphasized, rest, same) = (0, 0, 0, 0);
+        for (var i = 0; i < Pixels.Length; i += 4)
+        {
+            if (with.DiffersAt(without, i))
+            {
+                emphasis++;
+                emphasized += DiffersAt(with, i) ? 0 : 1;
+            }
+            else
+            {
+                rest++;
+                same += DiffersAt(with, i) ? 0 : 1;
+            }
+        }
+
+        return emphasis == 0 || same < rest * sameText ? null : (double)emphasized / emphasis;
     }
 
     /// <summary>The colour of most pixels, as 0xRRGGBB.</summary>

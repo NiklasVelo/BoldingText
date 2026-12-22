@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using BoldingText.App.Overlay;
 using BoldingText.Core.Geometry;
 using BoldingText.Core.Imaging;
 
@@ -10,7 +11,22 @@ internal static class ScreenCapture
 {
     private const uint SrcCopy = 0x00CC0020;
 
-    public static ScreenImage Take(PixelRect area)
+    /// <summary>
+    /// Takes a picture of a window as people see it, but without the emphasis. Places in it are relative to the window.
+    /// </summary>
+    /// <returns>Null if the window has moved meanwhile.</returns>
+    public static ScreenImage? TakeWindow(nint window)
+    {
+        if (NativeMethods.GetBounds(window) is not { IsEmpty: false } bounds)
+        {
+            return null;
+        }
+
+        var image = OverlayWindow.WithoutOverlays(() => Take(bounds));
+        return NativeMethods.GetBounds(window) == bounds ? image.Offset(-image.Left, -image.Top) : null;
+    }
+
+    private static ScreenImage Take(PixelRect area)
     {
         var (left, top) = ((int)Math.Floor(area.Left), (int)Math.Floor(area.Top));
         var (width, height) = ((int)Math.Ceiling(area.Right) - left, (int)Math.Ceiling(area.Bottom) - top);
@@ -36,7 +52,7 @@ internal static class ScreenCapture
             }
 
             _ = GdiFlush();
-            var pixels = new byte[width * height * 4];
+            var pixels = GC.AllocateUninitializedArray<byte>(width * height * 4);
             Marshal.Copy(bits, pixels, 0, pixels.Length);
             return new ScreenImage(left, top, width, height, pixels);
         }

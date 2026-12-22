@@ -26,7 +26,6 @@ public partial class App : Application
     private AppSettings _settings = AppSettings.Default;
     private EffectController? _effect;
     private GlobalHotkey? _hotkey;
-    private GlobalHotkey? _regionHotkey;
     private TrayIcon? _tray;
     private SettingsWindow? _settingsWindow;
     private TestWindow? _sampleWindow;
@@ -68,9 +67,8 @@ public partial class App : Application
         _settings = _file.Load();
         _effect = new EffectController(_settings);
         _hotkey = new GlobalHotkey(_settings.Shortcut, _effect.Toggle);
-        _regionHotkey = new GlobalHotkey(_settings.RegionShortcut, _effect.ToggleRegion);
-        _tray = new TrayIcon(() => _effect.SetEnabled(!_effect.IsEnabled), _effect.ToggleRegion, ShowSettings, Quit);
-        _effect.Changed += (_, _) => _tray?.Update(_effect.IsEnabled, _effect.HasRegion);
+        _tray = new TrayIcon(_effect.Toggle, ShowSettings, Quit);
+        _effect.Changed += (_, _) => _tray?.Update(_effect.IsEnabled);
         ShowSettings();
     }
 
@@ -79,7 +77,6 @@ public partial class App : Application
         _showWait?.Unregister(null);
         _sampleWindow?.Close();
         _hotkey?.Dispose();
-        _regionHotkey?.Dispose();
         _effect?.Dispose();
         _tray?.Dispose();
         _show?.Dispose();
@@ -108,15 +105,12 @@ public partial class App : Application
 
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(
-                _settings, _effect, _hotkey is { IsRegistered: true }, _regionHotkey is { IsRegistered: true });
+            _settingsWindow = new SettingsWindow(_settings, _effect, _hotkey is { IsRegistered: true });
             _settingsWindow.SettingsChanged += OnSettingsChanged;
             _settingsWindow.SampleRequested += (_, _) => ShowSample();
             _settingsWindow.QuitRequested += (_, _) => Quit();
             _settingsWindow.TryChangeShortcut = shortcut =>
                 _effect is not null && TryChange(ref _hotkey, shortcut, _effect.Toggle);
-            _settingsWindow.TryChangeRegionShortcut = shortcut =>
-                _effect is not null && TryChange(ref _regionHotkey, shortcut, _effect.ToggleRegion);
             _settingsWindow.Closed += (_, _) =>
             {
                 _settingsWindow = null;
@@ -139,7 +133,7 @@ public partial class App : Application
         {
             _hasToldAboutTray = true;
             NoticeWindow.Show(
-                $"{ProductInfo.DisplayName} keeps running. Its symbol is in the notification area of the taskbar.", null);
+                $"{ProductInfo.DisplayName} keeps running. Its symbol is in the notification area of the taskbar.");
         }
     }
 
@@ -147,17 +141,17 @@ public partial class App : Application
     {
         if (_sampleWindow is null)
         {
-            _sampleWindow = new TestWindow(_settings);
+            _sampleWindow = new TestWindow(_settings.Shortcut);
             _sampleWindow.Closed += (_, _) =>
             {
                 _sampleWindow = null;
                 if (_effect is not null)
                 {
-                    _effect.SampleWindow = null;
+                    _effect.SampleWindow = 0;
                 }
             };
             _sampleWindow.Show();
-            _effect!.SampleWindow = (new WindowInteropHelper(_sampleWindow).Handle, _sampleWindow.Toggle);
+            _effect!.SampleWindow = new WindowInteropHelper(_sampleWindow).Handle;
         }
 
         _sampleWindow.Activate();
@@ -167,7 +161,7 @@ public partial class App : Application
     {
         _settings = settings;
         _effect?.Configure(settings);
-        _sampleWindow?.Configure(settings);
+        _sampleWindow?.TellShortcut(settings.Shortcut);
         _settingsWindow?.TellSaved(_file?.Save(settings) == true);
     }
 

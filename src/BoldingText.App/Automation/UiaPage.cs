@@ -22,14 +22,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 {
     private readonly bool _isClassicEdit = element.Current is { ClassName: "Edit", FrameworkId: "Win32" };
     private readonly bool _isChromium = element.Current.FrameworkId == "Chrome";
-    private TextPatternRange[] _marks = [];
-    private IReadOnlyList<AutomationElement> _texts = [];
-
-    /// <summary>The input fields among <see cref="_texts"/>. They can turn into password fields.</summary>
-    private HashSet<AutomationElement> _textFields = [];
-
-    /// <summary>Whether lines can be read again without looking for password fields first.</summary>
-    private bool _hasNoFields;
 
     public AutomationElement Element { get; } = element;
 
@@ -41,10 +33,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 
     /// <summary>Checked between requests.</summary>
     public ReadBudget? Budget { get; set; }
-
-    // Without the second argument, a provider that does not know the property would count as "no password".
-    public bool? IsPassword =>
-        Element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) as bool?;
 
     private TextPattern Pattern => (TextPattern)Element.GetCurrentPattern(TextPattern.Pattern);
 
@@ -59,41 +47,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
         return ToPixelRect(Element.Current.BoundingRectangle).Intersect(outer);
     }
 
-    public IReadOnlyList<IPageField>? GetFields()
-    {
-        if (_isChromium)
-        {
-            var found = FindVisibleTexts();
-            _texts = found.Texts;
-            _textFields = new HashSet<AutomationElement>(found.Fields, ReferenceEqualityComparer.Instance);
-            return [.. found.Fields.Select(field => new Field(this, field))];
-        }
-
-        var fields = Times.Measure("fields", FindAllFields);
-        _hasNoFields = fields.Count == 0;
-        return fields;
-    }
-
-    private List<IPageField> FindAllFields()
-    {
-        // One request for all fields together with what has to be known about them. The raw view leaves nothing out.
-        var request = new CacheRequest { TreeFilter = UiAutomation.RawViewCondition };
-        request.Add(AutomationElement.IsPasswordProperty);
-        request.Add(AutomationElement.BoundingRectangleProperty);
-        AutomationElementCollection found;
-        using (request.Activate())
-        {
-            found = Element.FindAll(
-                TreeScope.Descendants,
-                new OrCondition(
-                    new PropertyCondition(AutomationElement.IsPasswordProperty, true),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)));
-        }
-
-        return [.. found.Cast<AutomationElement>().Select(field => new Field(this, field))];
-    }
-
-    /// <summary>For Chromium, the lines of the texts found by the <see cref="GetFields"/> just before.</summary>
     public IReadOnlyList<IPageLine> GetVisibleLines()
     {
         if (_isChromium)
@@ -104,7 +57,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
         var ranges = Times.Measure("visible ranges", Pattern.GetVisibleRanges);
         if (_isClassicEdit && ranges.Length == 1 && GetClassicLines(ranges[0]) is { } classic)
         {
-            _marks = ranges;
             return classic;
         }
 
@@ -116,7 +68,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             var rectangles = GetRectangles(range);
             if (rectangles.Count > 0 && IsOneLine(rectangles))
             {
-                lines.Add(new Line(range, rectangles, times: Times) { CanReadAgain = _hasNoFields });
+                lines.Add(new Line(range, rectangles, times: Times));
             }
             else if (rectangles.Count > 0)
             {
@@ -129,7 +81,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             }
         }
 
-        SetMarks(lines);
         return lines;
     }
 
@@ -174,8 +125,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
     public IReadOnlyList<IPageLine> SplitByLook(IPageLine line) =>
         _isClassicEdit ? [] : Split(((Line)line).Range, TextUnit.Format);
 
-    public IReadOnlyList<PixelRect> GetMarks() => [.. _marks.SelectMany(GetRectangles)];
-
     private static PixelRect ToPixelRect(Rect rect) =>
         rect.IsEmpty ? default : new PixelRect(rect.Left, rect.Top, rect.Width, rect.Height);
 
@@ -185,16 +134,11 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
     private List<PixelRect> GetRectangles(TextPatternRange range) => Times.Measure("places", () =>
         range.GetBoundingRectangles().Select(ToPixelRect).Where(rect => !rect.IsEmpty).ToList());
 
-    private void SetMarks(List<Line> lines) => _marks = lines.Count == 0
-        ? []
-        : [.. new[] { 0, lines.Count / 2, lines.Count - 1 }.Distinct().Select(i => lines[i].Range)];
-
     /// <summary>Asks for the elements in view, level by level, together with all facts needed about them.</summary>
-    private VisibleTextResult<AutomationElement> FindVisibleTexts()
+    private IReadOnlyList<AutomationElement> FindVisibleTexts()
     {
         // The raw view leaves nothing out, such as the text inside links.
         var request = new CacheRequest { TreeFilter = UiAutomation.RawViewCondition };
-        request.Add(AutomationElement.IsPasswordProperty);
         request.Add(AutomationElement.IsOffscreenProperty);
         request.Add(AutomationElement.ControlTypeProperty);
         request.Add(AutomationElement.BoundingRectangleProperty);
@@ -209,7 +153,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
                     child.Cached.ControlType == ControlType.Text ? PageNodeKind.Text
                         : child.Cached.ControlType == ControlType.Edit ? PageNodeKind.Field
                         : PageNodeKind.Container,
-                    child.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) as bool?,
                     child.Cached.IsOffscreen,
                     ToPixelRect(child.Cached.BoundingRectangle)),
                 () => Budget?.Check());
@@ -220,7 +163,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
     {
         var pattern = Pattern;
         var lines = new List<Line>();
-        foreach (var text in _texts)
+        foreach (var text in FindVisibleTexts())
         {
             Budget?.Check();
             TextPatternRange range;
@@ -236,8 +179,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 
             // Always split: only lines in view have a rectangle, so a single one can also mean a long paragraph of which
             // a single line is in view.
-            var field = _textFields.Contains(text) ? text : null;
-            lines.AddRange(Split(range, TextUnit.Line, field).Where(line => line.GetRectangles().Count > 0));
+            lines.AddRange(Split(range, TextUnit.Line).Where(line => line.GetRectangles().Count > 0));
 
             if (lines.Count >= PageReader.MaximumLines)
             {
@@ -245,12 +187,11 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             }
         }
 
-        SetMarks(lines);
         return lines;
     }
 
     /// <summary>Splits a range at the ends of the units inside it. Nothing outside the range is included.</summary>
-    private List<Line> Split(TextPatternRange whole, TextUnit unit, AutomationElement? field = null)
+    private List<Line> Split(TextPatternRange whole, TextUnit unit)
     {
         var pieces = new List<Line>();
         var rest = whole;
@@ -269,7 +210,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
                 piece = rest;
             }
 
-            pieces.Add(new Line(piece, GetRectangles(piece), times: Times) { CanReadAgain = _isChromium, Field = field });
+            pieces.Add(new Line(piece, GetRectangles(piece), times: Times));
             if (isLast)
             {
                 break;
@@ -336,7 +277,7 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
             var rectangles = GetRectangles(current);
             if (rectangles.Count > 0)
             {
-                lines.Add(new Line(current, rectangles, times: Times) { CanReadAgain = _hasNoFields });
+                lines.Add(new Line(current, rectangles, times: Times));
             }
 
             if (line.Move(TextUnit.Line, 1) == 0
@@ -355,62 +296,6 @@ internal sealed class UiaPage(AutomationElement element, nint window) : IPageSou
 
         public IReadOnlyList<PixelRect> GetRectangles() => rectangles;
 
-        public bool CanReadAgain { get; init; }
-
-        /// <summary>The input field the line is in, if any.</summary>
-        public AutomationElement? Field { get; init; }
-
-        public PageLineState? ReadAgain()
-        {
-            // A field can become a password field at any time, for example by "hide password".
-            if (!CanReadAgain
-                || (Field is not null
-                    && Field.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) is not false))
-            {
-                return null;
-            }
-
-            var places = Range.GetBoundingRectangles().Select(ToPixelRect).ToList();
-            return new PageLineState(Range.GetText(-1), LinePlace.Find(places));
-        }
-
         public string GetText() => text ?? times?.Measure("texts", () => Range.GetText(-1)) ?? Range.GetText(-1);
-    }
-
-    private sealed class Field(UiaPage page, AutomationElement element) : IPageField
-    {
-        private TextPatternRange? _range;
-        private bool _asked;
-
-        public bool? IsPassword { get; } =
-            element.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, ignoreDefaultValue: true) as bool?;
-
-        public PixelRect Bounds { get; } = ToPixelRect(element.Cached.BoundingRectangle);
-
-        public bool? Touches(IPageLine line)
-        {
-            if (!_asked)
-            {
-                _asked = true;
-                try
-                {
-                    _range = page.Pattern.RangeFromChild(element);
-                }
-                catch (Exception e) when (e is InvalidOperationException or ArgumentException)
-                {
-                    // The field's text is not part of the page's text, or the program does not say.
-                }
-            }
-
-            if (_range is null)
-            {
-                // If its place is known, that is enough to keep away from it.
-                return Bounds.IsEmpty ? null : false;
-            }
-
-            var range = ((Line)line).Range;
-            return range.CompareEndpoints(TextPatternRangeEndpoint.Start, _range, TextPatternRangeEndpoint.End) < 0
-                && range.CompareEndpoints(TextPatternRangeEndpoint.End, _range, TextPatternRangeEndpoint.Start) > 0;
-        }
     }
 }

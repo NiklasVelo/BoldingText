@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows.Automation;
@@ -5,7 +6,7 @@ using System.Windows.Controls;
 using BoldingText.StartTest;
 using static BoldingText.StartTest.NativeMethods;
 
-// Starts the built app on a real desktop and uses it from outside: on its own window, on Notepad and on Edge. Every
+// Starts the built app on a real desktop and uses it from outside: on windows of its own, on Notepad and on Edge. Every
 // part runs even if an earlier one failed, and the test passes only if all of them do. Nothing is skipped silently: a
 // missing program is a failure that starts with "GAP".
 // With "--annotate", it sums up the log of such a run as annotations for GitHub instead. That is a separate step, so
@@ -13,8 +14,7 @@ using static BoldingText.StartTest.NativeMethods;
 // The settings of the app are set aside before and put back afterwards.
 // Exit codes: 0 = passed, 1 = failed, 2 = time limit reached, 64 = wrong arguments.
 
-const string statusActive = "The overlay is active.";
-const string statusOff = "The overlay is off.";
+const string statusOff = "Off.";
 
 // Share of pixels in the text area. Emphasis changes several percent; a blinking cursor stays far below.
 const double clearChange = 0.005;
@@ -22,7 +22,7 @@ const double clearChange = 0.005;
 var totalLimit = TimeSpan.FromMinutes(12);
 var stepLimit = TimeSpan.FromSeconds(15);
 
-string[] partNames = ["test window", "settings", "messages", "text recognition", "silent window", "notepad", "edge", "closing"];
+string[] partNames = ["settings", "several windows", "screenshots", "text recognition", "moving picture", "notepad", "edge", "closing"];
 
 if (args is ["--annotate", var folder])
 {
@@ -86,54 +86,20 @@ try
     running = app;
 
     // A cold start of the self-contained app can take a while. Without the window, there is nothing else to test.
-    app.WaitForWindow(TimeSpan.FromSeconds(40));
+    app.WaitForSettings(TimeSpan.FromSeconds(40));
 
-    Part(
-        "test window",
-        () =>
-        {
-            try
-            {
-                TestOwnWindow(app);
-            }
-            finally
-            {
-                // All other parts work with windows in the same place. They could not get above this one.
-                app.ReleaseFromFront();
-            }
-        },
-        app.RecordFailure);
+    // Otherwise, no picture of this test could show what the app draws.
+    app.ShowInScreenshots(true);
     Part("settings", () => TestSettings(app), app.RecordFailure);
-    Part("messages", () => TestMessages(app), app.RecordFailure);
+    Part("several windows", () => SwitchOffAfter(app, () => TestSeveralWindows(app)), app.RecordFailure);
+    Part("screenshots", () => SwitchOffAfter(app, () => TestScreenshots(app)), app.RecordFailure);
     Part(
         "text recognition",
-        () =>
-        {
-            try
-            {
-                new RecognitionTest(app, output, log).Run();
-            }
-            finally
-            {
-                app.LiftRegion();
-                app.SetEffect(false);
-            }
-        },
+        () => SwitchOffAfter(app, () => new RecognitionTest(app, output, log).Run()),
         app.RecordFailure);
     Part(
-        "silent window",
-        () =>
-        {
-            try
-            {
-                new RecognitionTest(app, output, log).RunSilent();
-            }
-            finally
-            {
-                app.LiftRegion();
-                app.SetEffect(false);
-            }
-        },
+        "moving picture",
+        () => SwitchOffAfter(app, () => new RecognitionTest(app, output, log).RunMoving()),
         app.RecordFailure);
     TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), log), TestNotepad);
     TestProgram(app, "edge", () => TargetProgram.StartEdge(TestPage.WriteWebPage(work), Path.Combine(work, "profile"), log), TestEdge);
@@ -238,44 +204,20 @@ void TestProgram(AppDriver app, string name, Func<TargetProgram> start, Action<P
     other = null;
 }
 
-void TestOwnWindow(AppDriver app)
+// It is on for all windows, so it would go on into the next part.
+void SwitchOffAfter(AppDriver app, Action test)
 {
-    app.MoveToFront();
-
-    // The app switches the overlay on by itself when it starts.
-    app.WaitForStatus(statusActive, stepLimit);
-    app.StayAlive(TimeSpan.FromSeconds(3));
-    app.WaitForStatus(statusActive, stepLimit);
-    app.CheckOverlayWindow();
-    log.Write("OK: the overlay lies on the text and lets clicks through.");
-
-    // The shortcut works on the window in front.
-    app.Activate();
-    var with = app.TakePicture("1-with-overlay", stepLimit);
-
-    // Ctrl+Shift+F9
-    PressKeys(0x11, 0x10, 0x78);
-    app.WaitForStatus(statusOff, stepLimit);
-    var without = app.TakePicture("2-without-overlay", stepLimit, area => area.DifferenceTo(with) >= clearChange);
-    log.Write(FormattableString.Invariant(
-        $"Measured: with and without overlay differ in {without.DifferenceTo(with):P2} of the pixels; ink {with.Ink():P2} and {without.Ink():P2}."));
-    if (with.Ink() <= without.Ink())
+    try
     {
-        throw new StartTestException(
-            $"The text with overlay is not bolder than without. Actual: {PageTest.DescribeInk(with, without)}.");
+        test();
     }
-
-    app.ClickEnabledBox();
-    app.WaitForStatus(statusActive, stepLimit);
-    app.TakePicture("3-with-overlay-again", stepLimit, area =>
-        area.DifferenceTo(without) >= clearChange && area.DifferenceTo(with) < clearChange);
-
-    // Off again, so that everything seen later comes from the overlay on the other program.
-    app.ClickEnabledBox();
-    app.WaitForStatus(statusOff, stepLimit);
+    finally
+    {
+        app.SetEffect(false);
+    }
 }
 
-// Without another program: a shortcut that is taken, one that is free, and the file.
+// A shortcut that is taken, one that is free, the file, and the sample text.
 void TestSettings(AppDriver app)
 {
     const int id = 1;
@@ -299,10 +241,17 @@ void TestSettings(AppDriver app)
         UnregisterHotKey(0, id);
     }
 
-    Raise(app.Window);
-    app.Activate();
+    // The sample text is emphasised like any other window.
+    var sample = app.OpenSample();
+    SetBounds(sample, 20, 20, 820, 600);
+    Raise(sample);
+    Click(200, 34);
+    MovePointer(ScreenSize.Width - 2, ScreenSize.Height / 2);
+    Thread.Sleep(500);
+    var without = app.Capture(GetVisibleBounds(sample));
     PressKeys(0x11, 0x10, 0x78);
-    app.WaitForStatus(statusActive, stepLimit);
+    app.WaitUntil("the sample text is emphasised", stepLimit, () => IsEmphasised(sample, without), app.DescribePageStatus);
+    AppDriver.Save(app.Capture(GetVisibleBounds(sample)), Path.Combine(output, "sample.png"));
 
     app.ChooseShortcutKey("F7");
     app.WaitUntil(
@@ -310,11 +259,157 @@ void TestSettings(AppDriver app)
         stepLimit,
         () => File.ReadAllText(settingsPath).Contains("\"Ctrl+Shift+F7\"", StringComparison.Ordinal),
         () => $"the message is \"{app.SettingsMessage}\", the key {app.ShortcutKey}");
-    Raise(app.Window);
-    app.Activate();
     PressKeys(0x11, 0x10, 0x76);
-    app.WaitForStatus(statusOff, stepLimit);
+    app.WaitForPageStatus(statusOff, stepLimit);
     app.ChooseShortcutKey("F9");
+    Close(sample);
+
+    bool IsEmphasised(nint window, Picture original) =>
+        app.Capture(GetVisibleBounds(window)) is var now && now.DifferenceTo(original) >= clearChange && now.Ink() > original.Ink();
+}
+
+// One shortcut for everything: two windows side by side, one that opens later, and one without text.
+void TestSeveralWindows(AppDriver app)
+{
+    using var left = OpenText(10);
+    using var right = OpenText(510);
+    Raise(left.Handle);
+    Raise(right.Handle);
+    Activate(right);
+    var (leftBefore, rightBefore) = (Take(left), Take(right));
+
+    var clock = Stopwatch.StartNew();
+    PressKeys(0x11, 0x10, 0x78);
+    app.WaitUntil("the window in front is emphasised", stepLimit, () => IsBolder(right, rightBefore), app.DescribePageStatus);
+    log.Write($"Measured: the window in front was emphasised {clock.ElapsedMilliseconds} ms after the shortcut.");
+    app.WaitUntil("the other window is emphasised at the same time", stepLimit, () => IsBolder(left, leftBefore), app.DescribePageStatus);
+    log.Write($"Measured: the other window was emphasised {clock.ElapsedMilliseconds} ms after the shortcut.");
+    if (GetForegroundWindow() != right.Handle)
+    {
+        throw new StartTestException($"The app has brought another window to the front. Actual: {AppDriver.DescribeFront()}.");
+    }
+
+    var whole = new NativeRect(0, 0, ScreenSize.Width, ScreenSize.Height);
+    AppDriver.Save(app.Capture(whole), Path.Combine(output, "several-windows.png"));
+
+    // Going to the other window must not cost the emphasis in either.
+    var (leftWith, rightWith) = (Take(left), Take(right));
+    Activate(left);
+    var frames = app.Film(() => whole, TimeSpan.FromSeconds(2));
+    foreach (var (name, window, with, before) in new[] { ("left", left, leftWith, leftBefore), ("right", right, rightWith, rightBefore) })
+    {
+        var area = GetTextArea(window);
+        Flicker.Check(
+            $"while the user went to the left window, in the {name} one",
+            [.. frames.Select(frame => (frame.Time, frame.Picture.CropScreen(area.Left, area.Top, area.Right, area.Bottom)))],
+            with,
+            before,
+            TimeSpan.Zero,
+            log,
+            output,
+            "several-windows-" + name);
+    }
+
+    using (var later = OpenText(260, 330))
+    {
+        Raise(later.Handle);
+        Activate(later);
+        app.WaitUntil(
+            "a window that opens later is emphasised by itself",
+            stepLimit,
+            () => app.FindOverlay(later.Handle) != 0 && app.PageStatus.Contains(" words in the window in front, 3 windows", StringComparison.Ordinal),
+            app.DescribePageStatus);
+    }
+
+    // Without text, nothing happens: no message, and it stays on.
+    using (var empty = new OwnWindow(OwnWindow.CommonTitle, () => new Border { Height = 100 }, left: 260, top: 330))
+    {
+        Raise(empty.Handle);
+        Activate(empty);
+        app.WaitForPageStatus("Emphasis is on. No text found in the window in front.", stepLimit);
+        if (AppDriver.FindNotice().Length > 0)
+        {
+            throw new StartTestException("A message appeared because of a window without text.");
+        }
+    }
+
+    Activate(left);
+    app.WaitUntil("both windows are still emphasised", stepLimit, () => IsBolder(left, leftBefore) && IsBolder(right, rightBefore), app.DescribePageStatus);
+    PressKeys(0x11, 0x10, 0x78);
+    app.WaitForPageStatus(statusOff, stepLimit);
+    app.WaitUntil(
+        "both windows look as before",
+        stepLimit,
+        () => app.FindOverlays().Count == 0
+            && Take(left).DifferenceTo(leftBefore) < clearChange && Take(right).DifferenceTo(rightBefore) < clearChange);
+
+    OwnWindow OpenText(int x, int y = 60) => new(
+        OwnWindow.CommonTitle,
+        () => new TextBox { Text = TestPage.ShortText, FontSize = 18, IsReadOnly = true, AcceptsReturn = true, BorderThickness = default },
+        left: x,
+        top: y);
+
+    void Activate(OwnWindow window)
+    {
+        var bounds = GetBounds(window.Handle);
+        Click(bounds.Left + 150, bounds.Top + 14);
+        MovePointer(ScreenSize.Width - 2, ScreenSize.Height - 60);
+        app.WaitUntil("the window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == window.Handle, AppDriver.DescribeFront);
+    }
+
+    // Without the title bar, which looks different in the window in front.
+    static NativeRect GetTextArea(OwnWindow window)
+    {
+        var bounds = GetVisibleBounds(window.Handle);
+        return bounds with { Left = bounds.Left + 8, Top = bounds.Top + 40, Right = bounds.Right - 8, Bottom = bounds.Bottom - 8 };
+    }
+
+    Picture Take(OwnWindow window) => app.Capture(GetTextArea(window));
+
+    bool IsBolder(OwnWindow window, Picture before) =>
+        Take(window) is var now && now.DifferenceTo(before) >= clearChange && now.Ink() > before.Ink();
+}
+
+// As people use it: no picture of the screen shows the emphasis. This is how the app itself always sees the original.
+void TestScreenshots(AppDriver app)
+{
+    app.ShowInScreenshots(false);
+    try
+    {
+        using var window = new OwnWindow(
+            OwnWindow.CommonTitle,
+            () => new TextBox { Text = TestPage.ShortText, FontSize = 18, IsReadOnly = true, AcceptsReturn = true });
+        Raise(window.Handle);
+        var bounds = GetBounds(window.Handle);
+        Click(bounds.Left + 150, bounds.Top + 14);
+        MovePointer(ScreenSize.Width - 2, ScreenSize.Height - 60);
+        Thread.Sleep(500);
+        var area = GetVisibleBounds(window.Handle);
+        var without = CaptureScreen(area);
+        PressKeys(0x11, 0x10, 0x78);
+        app.WaitUntil("words are emphasised", stepLimit, () => app.GetNumber("changes on screen") >= 20, app.DescribePageStatus);
+        var overlay = app.FindOverlay(window.Handle);
+        if (overlay == 0 || !IsLeftOutOfPictures(overlay))
+        {
+            throw new StartTestException("Windows does not leave the overlay out of pictures.");
+        }
+
+        // If the app saw its own drawing, it would take it for a change of the text, again and again.
+        Thread.Sleep(1000);
+        var (gone, drawn, looks) = (app.GetNumber("words gone"), app.GetNumber("changes on screen"), app.GetNumber("looks"));
+        Thread.Sleep(3000);
+        var difference = CaptureScreen(area).DifferenceTo(without);
+        log.Write(FormattableString.Invariant(
+            $"Measured: with the usual setting, a screenshot differs from the original in {difference:P2} of the pixels; in 3 s, the app looked {app.GetNumber("looks") - looks} times ({app.GetDetail("last look")}), {app.GetNumber("words gone") - gone} words went, {app.GetNumber("changes on screen") - drawn} changes on the screen."));
+        if (difference >= clearChange || app.GetNumber("words gone") != gone || app.GetNumber("changes on screen") != drawn)
+        {
+            throw new StartTestException("Expected: the screenshot shows the original, and nothing changes while nothing happens. See the measurement.");
+        }
+    }
+    finally
+    {
+        app.ShowInScreenshots(true);
+    }
 }
 
 void RestoreSettings()
@@ -336,38 +431,6 @@ void RestoreSettings()
     }
 }
 
-void TestMessages(AppDriver app)
-{
-    ExpectMessage(app, "password", "Only a password field was found here.", () => new PasswordBox { Password = TestPage.Secret });
-    ExpectMessage(app, "no-text", "No readable text found in this window.", () => new Button { Content = "A window without text" });
-    ExpectMessage(app, "silent", "This window does not say what it shows", () => new SilentText(TestPage.ShortText, 16, 400, 120));
-}
-
-void ExpectMessage(AppDriver app, string name, string message, Func<System.Windows.UIElement> createContent)
-{
-    using var window = new OwnWindow("Window for the start test", createContent);
-    Raise(window.Handle);
-    var bounds = GetBounds(window.Handle);
-    Click(bounds.Left + 200, bounds.Bottom - 40);
-    app.WaitUntil("the small window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == window.Handle, AppDriver.DescribeFront);
-
-    PressKeys(0x11, 0x10, 0x78);
-    app.WaitForPageStatus(message, stepLimit);
-    app.WaitUntil("the message is shown on the screen", TimeSpan.FromSeconds(4), () =>
-        AppDriver.FindNotice().StartsWith(message, StringComparison.Ordinal),
-        app.DescribePageStatus);
-    AppDriver.Save(Capture(bounds), Path.Combine(output, $"message-{name}.png"));
-    if (GetForegroundWindow() != window.Handle)
-    {
-        throw new StartTestException($"The message took the focus. Actual: {AppDriver.DescribeFront()}.");
-    }
-
-    app.WaitUntil("no overlay is left", stepLimit, () => app.FindPageOverlay() == 0);
-
-    // Until then it lies above everything, also above the windows of the next part.
-    app.WaitUntil("the message goes away by itself", TimeSpan.FromSeconds(8), () => AppDriver.FindNotice().Length == 0);
-}
-
 void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(
     () =>
     {
@@ -380,6 +443,16 @@ void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(
         return text with { Right = text.Right - 24, Bottom = text.Bottom - 24 };
     },
     TestPage.TextFileColors,
+    TypeIntoFirstLine(),
+    () =>
+    {
+        // Everything below the first two lines.
+        var text = PageTest.ToRect(
+            AutomationElement.FromHandle(notepad.Window).FindFirst(
+                TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
+            "text area");
+        return text with { Top = text.Top + 60, Right = text.Right - 24, Bottom = text.Bottom - 24 };
+    },
     () =>
     {
         // A new first line moves all others down. Saved at once, or closing would ask about it.
@@ -392,9 +465,50 @@ void TestNotepad(PageTest test, TargetProgram notepad) => test.Run(
         PressKeys(0x11, 0x53);
     });
 
+// Types ten letters, as somebody would who writes in the first line, and saves at the end.
+static Action<TimeSpan> TypeIntoFirstLine()
+{
+    var (typed, isSaved) = (0, false);
+    return time =>
+    {
+        if (typed == 0)
+        {
+            PressKeys(0x11, 0x24);
+        }
+
+        if (typed < 10 && time >= typed * TimeSpan.FromMilliseconds(200))
+        {
+            PressKeys("ABCDEFGHIJ"[typed++]);
+        }
+        else if (typed == 10 && !isSaved)
+        {
+            isSaved = true;
+            PressKeys(0x11, 0x53);
+        }
+    };
+}
+
+// The page counts by itself after this key.
+static Action<TimeSpan> StartCounter(TargetProgram edge)
+{
+    var isStarted = false;
+    return _ =>
+    {
+        if (!isStarted)
+        {
+            isStarted = true;
+            var place = PageTest.ToRect(edge.Find("plain"), "first paragraph");
+            Click(place.Left + 5, place.Top + 5);
+            PressKeys(0x43);
+        }
+    };
+}
+
 void TestEdge(PageTest test, TargetProgram edge) => test.Run(
     () => PageTest.ToRect(edge.Find("plain"), "first paragraph"),
     TestPage.WebPageColors,
+    StartCounter(edge),
+    () => PageTest.ToRect(edge.Find("plain"), "first paragraph"),
     () =>
     {
         // The page changes itself when it gets this key.
@@ -432,16 +546,6 @@ void TestEdge(PageTest test, TargetProgram edge) => test.Run(
             "text on a gradient stays as it is, without a different pixel",
             gradient.With.DifferenceTo(gradient.Without) == 0,
             PageTest.DescribeInk(gradient.With, gradient.Without));
-
-        var secret = Both("secret");
-        Check(
-            "the password field stays as it is, without a different pixel",
-            secret.With.DifferenceTo(secret.Without) == 0,
-            PageTest.DescribeInk(secret.With, secret.Without));
-
-        // Never the value of the field, only whether it is one.
-        var isPassword = edge.Find("secret")!.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
-        Check("the page has a password field", isPassword is true, isPassword is bool answer ? $"{answer}" : "no answer");
 
         void Check(string what, bool passed, string actual)
         {

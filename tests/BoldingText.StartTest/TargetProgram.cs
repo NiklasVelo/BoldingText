@@ -185,10 +185,9 @@ internal sealed class TargetProgram : IDisposable
 
     private static string Describe(AutomationElement element)
     {
-        var password = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
         var facts = element.Current;
         return $"type {facts.ControlType.ProgrammaticName}, class \"{facts.ClassName}\", framework \"{facts.FrameworkId}\", "
-            + $"password {(password is bool answer ? answer : "unknown")}, off screen {facts.IsOffscreen}, at {facts.BoundingRectangle}";
+            + $"off screen {facts.IsOffscreen}, at {facts.BoundingRectangle}";
     }
 
     private static string DescribeLook(TextPatternRange range)

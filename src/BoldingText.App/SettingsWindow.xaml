@@ -23,10 +23,10 @@
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <CheckBox x:Name="EffectBox" Grid.ColumnSpan="2" Content="Emphasis on"
+    <CheckBox x:Name="EffectBox" Grid.ColumnSpan="2" Content="Emphasis on, in all windows"
               Checked="OnEffectChanged" Unchecked="OnEffectChanged" />
     <TextBlock x:Name="EffectStatus" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,16" TextWrapping="Wrap"
-               Foreground="#505050" AutomationProperties.LiveSetting="Polite" />
+               Foreground="#505050" />
 
     <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="Length" />
     <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,4">
@@ -55,19 +55,10 @@
                 SelectionChanged="OnShortcutChanged" />
     </Grid>
 
-    <TextBlock Grid.Row="5" VerticalAlignment="Center" Text="Area" />
-    <Grid Grid.Row="5" Grid.Column="1" Margin="0,4">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="90" />
-      </Grid.ColumnDefinitions>
-      <ComboBox x:Name="RegionModifiersBox" AutomationProperties.Name="Shortcut to select an area, keys to hold"
-                SelectionChanged="OnRegionShortcutChanged" />
-      <TextBlock Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Text="+" />
-      <ComboBox x:Name="RegionKeyBox" Grid.Column="2" AutomationProperties.Name="Shortcut to select an area, key"
-                SelectionChanged="OnRegionShortcutChanged" />
-    </Grid>
+    <CheckBox x:Name="ScreenshotsBox" AutomationProperties.Name="Also show the emphasis in screenshots and shared screens" Grid.Row="5" Grid.ColumnSpan="2" Margin="0,8,0,4"
+              Checked="OnLookChanged" Unchecked="OnLookChanged">
+      <TextBlock TextWrapping="Wrap" Text="Also show the emphasis in screenshots and shared screens" />
+    </CheckBox>
     <TextBlock x:Name="SettingsMessage" Grid.Row="6" Grid.ColumnSpan="2" Margin="0,6,0,0" TextWrapping="Wrap"
                Foreground="#A02020" AutomationProperties.LiveSetting="Assertive" />
 

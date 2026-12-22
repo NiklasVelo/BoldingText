@@ -3,7 +3,6 @@ using BoldingText.Core.Capture;
 using BoldingText.Core.Formatting;
 using BoldingText.Core.Geometry;
 using BoldingText.Core.Imaging;
-using BoldingText.Core.Recognition;
 using BoldingText.Core.Text;
 
 namespace BoldingText.Core.Layout;
@@ -92,9 +91,6 @@ public enum SkipReason
 
     /// <summary>The line is cut off at the edge of the page; nobody can read it there. Does not count.</summary>
     Cut,
-
-    /// <summary>The word lies outside the area the user has chosen. Does not count.</summary>
-    Outside,
 }
 
 /// <summary>How many words were emphasised and why others were not. Holds no text.</summary>
@@ -109,24 +105,14 @@ public sealed class LayoutReport
     /// <summary>Where the first word is that was not found on screen; null if there is none. Holds no text.</summary>
     public string? FirstMissed { get; internal set; }
 
-    /// <summary>All words that can be read on screen, in the chosen area if there is one.</summary>
-    public int Total => Shown + _skipped.Sum() - this[SkipReason.Cut] - this[SkipReason.Outside];
+    /// <summary>All words that can be read on screen.</summary>
+    public int Total => Shown + _skipped.Sum() - this[SkipReason.Cut];
 
     /// <summary>What was found in lines with words that were not emphasised. Holds no text.</summary>
     public IReadOnlyList<string> Problems => _problems;
 
     /// <summary>How the font of each look was chosen or why it was rejected. Holds no text.</summary>
     public IReadOnlyList<string> Fonts { get; init; } = [];
-
-    /// <summary>Whether so much was not found on screen that the picture was probably taken too early.</summary>
-    public bool LooksUnfinished
-    {
-        get
-        {
-            var failed = this[SkipReason.Place] + this[SkipReason.Color] + this[SkipReason.Font];
-            return failed > 3 && failed * 5 > Total * 2;
-        }
-    }
 
     public int this[SkipReason reason] => _skipped[(int)reason];
 
@@ -156,10 +142,7 @@ public sealed class LayoutReport
 
 public sealed record PageScene(PixelRect Bounds, IReadOnlyList<PlacedChunk> Chunks, LayoutReport Report)
 {
-    /// <summary>Letters that are made bolder without drawing them anew, as used after text recognition.</summary>
-    public IReadOnlyList<PixelPatch> Patches { get; init; } = [];
-
-    public override string ToString() => $"{nameof(PageScene)} ({Chunks.Count} chunks, {Patches.Count} patches)";
+    public override string ToString() => $"{nameof(PageScene)} ({Chunks.Count} chunks)";
 
     /// <summary>
     /// How the first words are drawn, relative to the page, so that two captures can be compared. Holds no text.
@@ -198,7 +181,6 @@ public static class PageLayout
     /// <param name="scale">Scale of the monitor the text is drawn for.</param>
     /// <param name="options">How much to emphasise.</param>
     /// <param name="measurer">Measures with the fonts of the overlay.</param>
-    /// <param name="region">The area the user has chosen; null for everything.</param>
     public static PageScene Arrange(
         PageContent content,
         ScreenImage image,
@@ -206,19 +188,12 @@ public static class PageLayout
         PixelRect caret,
         double scale,
         EmphasisOptions options,
-        IPageMeasurer measurer,
-        PixelRect? region = null)
+        IPageMeasurer measurer)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(coveredAreas);
         ArgumentNullException.ThrowIfNull(measurer);
-
-        // Lines next to a password field were not even read; this keeps its pixels out as well.
-        foreach (var area in content.ProtectedAreas)
-        {
-            image.Blank(area);
-        }
 
         var (fonts, fontReports) = FontMatcher.Match(content.Runs, scale, measurer);
         var report = new LayoutReport { Fonts = fontReports };
@@ -233,11 +208,7 @@ public static class PageLayout
                 continue;
             }
 
-            if (region?.Intersect(run.Bounds).IsEmpty == true)
-            {
-                report.Skip(SkipReason.Outside, words);
-            }
-            else if (run.Look is not { IsUnderlined: not true, FontName: not null } look)
+            if (run.Look is not { IsUnderlined: not true, FontName: not null } look)
             {
                 report.Skip(SkipReason.Look, words);
             }
@@ -249,14 +220,14 @@ public static class PageLayout
             {
                 report.Skip(SkipReason.Font, words);
             }
-            else if (IsCut(run.Bounds, content.State.Bounds, measurer.GetLineHeight(font)))
+            else if (IsCut(run.Bounds, content.Bounds, measurer.GetLineHeight(font)))
             {
                 report.Skip(SkipReason.Cut, words);
             }
             else
             {
                 var area = FindArea(content.Runs, i, font, image, measurer);
-                var target = new Target(content.State.Bounds, coveredAreas, region, placed, report);
+                var target = new Target(content.Bounds, coveredAreas, placed, report);
                 var before = report.CountSkipped();
                 var parts = VisibleParts.Find(area, coveredAreas);
                 if (area.IsEmpty || (parts.Count == 1 && parts[0] == area))
@@ -273,7 +244,7 @@ public static class PageLayout
             }
         }
 
-        return new PageScene(content.State.Bounds.Round(), placed, report);
+        return new PageScene(content.Bounds.Round(), placed, report);
     }
 
     /// <summary>
@@ -362,7 +333,6 @@ public static class PageLayout
     private sealed record Target(
         PixelRect Page,
         IReadOnlyList<PixelRect> Covered,
-        PixelRect? Region,
         List<PlacedChunk> Placed,
         LayoutReport Report);
 
@@ -486,12 +456,6 @@ public static class PageLayout
             var mask = new PixelRect(
                 place.Left - 1, place.Top - 1, place.Right - place.Left + 2, place.Bottom - place.Top + 2)
                 .Intersect(target.Page.Round());
-            if (target.Region?.Contains(mask) == false)
-            {
-                report.Skip(SkipReason.Outside, chunk.Words.Count);
-                return;
-            }
-
             if (target.Covered.Any(covered => !covered.Intersect(mask).IsEmpty))
             {
                 report.Skip(SkipReason.Covered, chunk.Words.Count);
@@ -511,7 +475,7 @@ public static class PageLayout
 
             var width = place.Right - place.Left;
             if (EmphasisFitter.FindLongest(chunk.Text, chunk.Words, wanted =>
-                width >= measurer.Measure(chunk.Text, wanted, font).InkWidth * OverlayLayout.MinimumHorizontalScale)
+                width >= measurer.Measure(chunk.Text, wanted, font).InkWidth * EmphasisFitter.MinimumHorizontalScale)
                 is not { } words)
             {
                 report.Skip(SkipReason.Narrow, chunk.Words.Count);

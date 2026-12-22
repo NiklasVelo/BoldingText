@@ -16,10 +16,6 @@ public sealed record Shortcut(ShortcutModifiers Modifiers, string Key)
 {
     public static Shortcut Default { get; } = new(ShortcutModifiers.CtrlShift, "F9");
 
-    /// <summary>For choosing an area: the usual one, and one in case that is taken by the other shortcut.</summary>
-    public static IReadOnlyList<Shortcut> RegionDefaults { get; } =
-        [new(ShortcutModifiers.CtrlShift, "F10"), new(ShortcutModifiers.CtrlShift, "F11")];
-
     /// <summary>All keys that can be chosen. F12 is missing because Windows reserves it for debuggers.</summary>
     public static IReadOnlyList<string> Keys { get; } =
     [

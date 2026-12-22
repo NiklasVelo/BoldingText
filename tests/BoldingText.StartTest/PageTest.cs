@@ -18,6 +18,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// <summary>The first time takes longer: browsers prepare their pages only when a program asks for the text.</summary>
     private static readonly TimeSpan FirstLimit = TimeSpan.FromSeconds(25);
 
+    private const string On = "Emphasis is on.";
+
     private readonly nint _window = target.Window;
 
     private NativeRect _text;
@@ -30,10 +32,20 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// <summary>Runs all steps and leaves the overlay switched off.</summary>
     /// <param name="find">Gets the place of the text to compare. Asked only after the app has found the text.</param>
     /// <param name="content">Colours by which the finished content can be told from an empty window.</param>
+    /// <param name="changeElsewhere">
+    /// Called between the pictures of a film, with the time since its beginning. Changes something, but not the text further
+    /// down.
+    /// </param>
+    /// <param name="findUnchanged">Text that <paramref name="changeElsewhere"/> does not touch.</param>
     /// <param name="changeContent">Changes much of the visible text, as typing or loading would.</param>
     /// <param name="checkDetails">More checks with the pictures without and with overlay.</param>
     public void Run(
-        Func<NativeRect> find, IReadOnlyList<ExpectedColor> content, Action changeContent, Action<Picture, Picture>? checkDetails = null)
+        Func<NativeRect> find,
+        IReadOnlyList<ExpectedColor> content,
+        Action<TimeSpan> changeElsewhere,
+        Func<NativeRect> findUnchanged,
+        Action changeContent,
+        Action<Picture, Picture>? checkDetails = null)
     {
         SetBounds(_window, 30, 30, 900, 640);
         BringToFront();
@@ -79,15 +91,14 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         Step("moving", () => CheckMove(with));
         Step("covering", () => CheckCover(with));
         Step("partly covered lines", () => CheckPartlyCovered(with));
-        Step("selected area", () => CheckRegion(without, with));
         Step("minimising", () => CheckMinimize(with));
         Step("rest", MeasureRest);
         Step("another setting", () => CheckSetting(with, text));
-        Step("another window", () => CheckOtherWindow(with));
         Step("resizing", CheckResize);
+        Step("change elsewhere", () => CheckChangeElsewhere(changeElsewhere, findUnchanged));
         Step("other content", () => CheckContent(changeContent));
         Step("scrolling", CheckScroll);
-        if (app.FindPageOverlay() != 0)
+        if (IsOn)
         {
             SwitchOff();
         }
@@ -101,9 +112,13 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         BringToFront();
         SwitchOn(StepLimit);
         CheckWords();
+        var overlay = app.FindOverlay(_window);
         NativeMethods.Close(_window);
-        app.WaitForPageStatus("The window was closed.", StepLimit);
-        app.WaitUntil("the overlay has gone with the window", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
+        app.WaitUntil("the overlay has gone with the window", StepLimit, () => overlay != 0 && !IsWindow(overlay), DescribeOrder);
+        if (!app.PageStatus.StartsWith(On, StringComparison.Ordinal))
+        {
+            throw new StartTestException($"The emphasis must stay on for all other windows. Actual: {app.DescribePageStatus()}.");
+        }
     }
 
     public static Picture Part(Picture whole, NativeRect area) =>
@@ -168,15 +183,14 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             Restore(_window);
         }
 
-        app.LiftRegion();
         BringToFront();
-        if (app.FindPageOverlay() == 0)
+        if (IsOn)
         {
-            SwitchOn(StepLimit);
+            WaitForWords(StepLimit);
         }
         else
         {
-            app.WaitForPageStatus("Emphasis is on.", StepLimit);
+            SwitchOn(StepLimit);
         }
     }
 
@@ -185,7 +199,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         if (IsWindow(_window))
         {
             Record("the picture", () =>
-                AppDriver.Save(Capture(GetBounds(_window)), Path.Combine(outputFolder, $"{name}-failure-{what}.png")));
+                AppDriver.Save(app.Capture(GetBounds(_window)), Path.Combine(outputFolder, $"{name}-failure-{what}.png")));
         }
 
         // Once is enough: the first failure says most, and the space for annotations is limited.
@@ -239,7 +253,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// <summary>The windows that matter for the place of the overlay.</summary>
     private string DescribeOrder()
     {
-        var overlay = app.FindPageOverlay();
+        var overlay = app.FindOverlay(_window);
         var above = GetVisibleWindowsAbove(_window);
         return $"the target is {(IsWindow(_window) ? AppDriver.Describe(_window) : "closed")}, the overlay is {AppDriver.Describe(overlay)}, "
             + $"position {above.IndexOf(overlay)} of {above.Count} above the target (0 is directly above; -1 is not above), "
@@ -258,7 +272,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             for (var i = 0; i < 10; i++)
             {
                 var clock = Stopwatch.StartNew();
-                if (!Answers(app.Window, 2000))
+                if (!Answers(app.SettingsHandle, 2000))
                 {
                     throw new StartTestException("The app did not answer for 2 s.");
                 }
@@ -267,14 +281,22 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
                 Thread.Sleep(5);
             }
 
-            return app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal);
+            return HasWords;
         },
         app.DescribePageStatus);
         log.Write($"Measured: {app.PageStatus} The app answered within {slowest} ms.");
     }
 
+    private bool IsOn => app.PageStatus.StartsWith(On, StringComparison.Ordinal);
+
+    private bool HasWords => IsOn && CountWords().Shown > 0;
+
+    private void WaitForWords(TimeSpan limit) =>
+        app.WaitUntil("words are emphasised", limit, () => HasWords, app.DescribePageStatus);
+
     private void CheckWords()
     {
+        WaitForWords(StepLimit);
         var (shown, total) = CountWords();
         if (shown < 20 || shown < total * 0.6)
         {
@@ -295,7 +317,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     {
         PressKeys(0x11, 0x10, 0x78);
         app.WaitForPageStatus("Off.", StepLimit);
-        app.WaitUntil("the overlay has gone", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
+        app.WaitUntil("all overlays have gone", StepLimit, () => app.FindOverlays().Count == 0, DescribeOrder);
     }
 
     private void BringToFront()
@@ -329,7 +351,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         {
             app.WaitUntil($"picture \"{name}-{step}\" is steady and as expected", limit ?? StepLimit, () =>
             {
-                var picture = Capture(GetVisibleBounds(_window));
+                var picture = app.Capture(GetVisibleBounds(_window));
                 difference = last?.Width == picture.Width && last.Height == picture.Height ? picture.DifferenceTo(last) : 1;
                 last = picture;
                 return difference < 0.0005 && condition?.Invoke(picture) != false;
@@ -363,7 +385,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// <summary>The overlay has to lie inside the window and directly above it.</summary>
     private void CheckOverlay() => app.WaitUntil("the overlay lies directly above the window and inside it", StepLimit, () =>
     {
-        var overlay = app.FindPageOverlay();
+        var overlay = app.FindOverlay(_window);
         if (overlay == 0 || GetVisibleWindowsAbove(_window).FirstOrDefault() != overlay)
         {
             return false;
@@ -403,7 +425,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
     private void CheckMove(Picture with)
     {
-        var overlay = app.FindPageOverlay();
+        var overlay = app.FindOverlay(_window);
         var (window, before) = (GetBounds(_window), GetBounds(overlay));
         SetBounds(_window, window.Left + 60, window.Top + 40, window.Right - window.Left, window.Bottom - window.Top);
         var clock = Stopwatch.StartNew();
@@ -418,18 +440,29 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CheckOverlay();
     }
 
+    private static OwnWindow OpenCover(int left, int top) => new(
+        OwnWindow.CommonTitle,
+        () => new System.Windows.Controls.Border { Height = 300, Background = System.Windows.Media.Brushes.Bisque },
+        width: 560,
+        height: 420,
+        left,
+        top);
+
     private void CheckCover(Picture with)
     {
         var bounds = GetBounds(_window);
-        SetBounds(app.Window, bounds.Left + 250, bounds.Top + 200, 560, 420);
-        Raise(app.Window);
-        app.WaitUntil("the overlay stays below a window that covers the text", StepLimit, () =>
+        using (var cover = OpenCover(bounds.Left + 250, bounds.Top + 200))
         {
-            var above = GetVisibleWindowsAbove(_window);
-            return above.IndexOf(app.FindPageOverlay()) == 0 && above.Contains(app.Window);
-        },
-        DescribeOrder);
-        TakePicture("4-covered");
+            Raise(cover.Handle);
+            app.WaitUntil("the overlay stays below a window that covers the text", StepLimit, () =>
+            {
+                var above = GetVisibleWindowsAbove(_window);
+                return app.FindOverlay(_window) != 0 && above.Contains(cover.Handle);
+            },
+            DescribeOrder);
+            TakePicture("4-covered");
+        }
+
         BringToFront();
         TakePicture("5-in-front-again", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
@@ -441,8 +474,6 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     /// </summary>
     private void CheckPartlyCovered(Picture with)
     {
-        const int width = 560;
-        const int height = 420;
         foreach (var side in new[] { "right", "left" })
         {
             var here = GetVisibleBounds(_window);
@@ -450,35 +481,41 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
                 here.Left + _text.Left, here.Top + _text.Top, here.Left + _text.Right, here.Top + _text.Bottom);
             var middle = (text.Left + text.Right) / 2;
             SwitchOff();
-            SetBounds(app.Window, side == "right" ? middle : middle - width, text.Top - 20, width, height);
-            Raise(app.Window);
-            var without = TakePicture($"covered-{side}-without");
-            SwitchOn(StepLimit);
-
-            var cover = GetBounds(app.Window);
-            var bottom = Math.Min(text.Bottom, cover.Bottom);
-            var visible = side == "right"
-                ? text with { Right = cover.Left - 4, Bottom = bottom }
-                : text with { Left = cover.Right + 4, Bottom = bottom };
-            var covered = TakePicture(
-                $"covered-{side}-with",
-                picture => IsBolder(Part(picture, visible), Part(without, visible)),
-                picture => "expected bolder text beside the covering window; "
-                    + DescribeInk(Part(picture, visible), Part(without, visible))
-                    + $"; not emphasised: {app.GetDetail("not emphasised")}");
-            var (shown, total) = CountWords();
-            log.Write($"Measured: half covered on the {side}: {shown} of {total} words; not emphasised: "
-                + $"{app.GetDetail("not emphasised")}; beside the window, {DescribeInk(Part(covered, visible), Part(without, visible))}.");
-
-            // What the covering window draws itself, as far as it lies in the picture.
-            var own = GetVisibleBounds(app.Window);
-            var above = new NativeRect(
-                Math.Max(own.Left, here.Left), Math.Max(own.Top, here.Top), Math.Min(own.Right, here.Right), Math.Min(own.Bottom, here.Bottom));
-            var changed = Part(covered, above).DifferenceTo(Part(without, above));
-            if (changed > 0)
+            using (var window = OpenCover(100, 100))
             {
-                throw new StartTestException(FormattableString.Invariant(
-                    $"Expected: nothing is drawn on the window that covers the text on the {side}. Actual: {changed:P3} of its pixels differ."));
+                var size = GetBounds(window.Handle);
+                var width = size.Right - size.Left;
+                SetBounds(window.Handle, side == "right" ? middle : middle - width, text.Top - 20, width, size.Bottom - size.Top);
+                BringToFront();
+                Raise(window.Handle);
+                var without = TakePicture($"covered-{side}-without");
+                SwitchOn(StepLimit);
+
+                var cover = GetBounds(window.Handle);
+                var bottom = Math.Min(text.Bottom, cover.Bottom);
+                var visible = side == "right"
+                    ? text with { Right = cover.Left - 4, Bottom = bottom }
+                    : text with { Left = cover.Right + 4, Bottom = bottom };
+                var covered = TakePicture(
+                    $"covered-{side}-with",
+                    picture => IsBolder(Part(picture, visible), Part(without, visible)),
+                    picture => "expected bolder text beside the covering window; "
+                        + DescribeInk(Part(picture, visible), Part(without, visible))
+                        + $"; not emphasised: {app.GetDetail("not emphasised")}");
+                var (shown, total) = CountWords();
+                log.Write($"Measured: half covered on the {side}: {shown} of {total} words; not emphasised: "
+                    + $"{app.GetDetail("not emphasised")}; beside the window, {DescribeInk(Part(covered, visible), Part(without, visible))}.");
+
+                // What the covering window draws itself, as far as it lies in the picture.
+                var own = GetVisibleBounds(window.Handle);
+                var above = new NativeRect(
+                    Math.Max(own.Left, here.Left), Math.Max(own.Top, here.Top), Math.Min(own.Right, here.Right), Math.Min(own.Bottom, here.Bottom));
+                var changed = Part(covered, above).DifferenceTo(Part(without, above));
+                if (changed > 0)
+                {
+                    throw new StartTestException(FormattableString.Invariant(
+                        $"Expected: nothing is drawn on the window that covers the text on the {side}. Actual: {changed:P3} of its pixels differ."));
+                }
             }
 
             BringToFront();
@@ -488,56 +525,16 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CheckOverlay();
     }
 
-    /// <summary>
-    /// Draws an area over the upper left quarter of the text: only there, words may be emphasised. Lifted again,
-    /// everything has to be as before.
-    /// </summary>
-    private void CheckRegion(Picture without, Picture with)
-    {
-        var here = GetVisibleBounds(_window);
-        var inside = _text with { Right = (_text.Left + _text.Right) / 2, Bottom = (_text.Top + _text.Bottom) / 2 };
-        app.SelectRegion(new NativeRect(
-            here.Left + inside.Left - 4, here.Top + inside.Top - 4, here.Left + inside.Right, here.Top + inside.Bottom));
-        app.WaitUntil(
-            "only the selected area is emphasised",
-            StepLimit,
-            () => app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
-                && app.PageStatus.Contains("Only in the selected area", StringComparison.Ordinal),
-            app.DescribePageStatus);
-        app.WaitUntil("the window is active again", StepLimit, () => GetForegroundWindow() == _window, AppDriver.DescribeFront);
-
-        // All pictures have the same size, so the same place in each is the same text.
-        var right = _text with { Left = inside.Right + 1, Bottom = inside.Bottom };
-        var below = _text with { Top = inside.Bottom + 1 };
-        var picture = TakePicture(
-            "area",
-            picture => IsBolder(Cut(picture, inside), Cut(without, inside)),
-            picture => "expected bolder text in the area; " + DescribeInk(Cut(picture, inside), Cut(without, inside)));
-        var (shown, total) = CountWords();
-        var outside = Math.Max(
-            Cut(picture, right).DifferenceTo(Cut(without, right)), Cut(picture, below).DifferenceTo(Cut(without, below)));
-        log.Write(FormattableString.Invariant(
-            $"Measured: in the selected area, {shown} of {total} words; {DescribeInk(Cut(picture, inside), Cut(without, inside))}; outside of it, {outside:P3} of the pixels differ."));
-        if (outside >= 0.0005)
-        {
-            throw new StartTestException(FormattableString.Invariant(
-                $"Expected: outside of the selected area the text stays as it is. Actual: {outside:P3} of the pixels differ."));
-        }
-
-        AppDriver.PressRegionShortcut();
-        TakePicture("area-lifted", now => now.DifferenceTo(with) < ClearChange, now => DescribeSame(now, with));
-        CheckOverlay();
-
-        static Picture Cut(Picture whole, NativeRect area) =>
-            whole.CropWindow(area.Left, area.Top, area.Right, area.Bottom);
-    }
-
     private void CheckMinimize(Picture with)
     {
+        var overlay = app.FindOverlay(_window);
         Minimize(_window);
-        app.WaitUntil("the overlay hides with the window", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
+        app.WaitUntil("the overlay hides with the window", StepLimit, () => !IsWindowVisible(overlay), DescribeOrder);
         Restore(_window);
         BringToFront();
+        var clock = Stopwatch.StartNew();
+        app.WaitUntil("the overlay is back", StepLimit, () => IsWindowVisible(overlay), DescribeOrder);
+        log.Write($"Measured: after minimising, the emphasis was back after {clock.ElapsedMilliseconds} ms.");
         TakePicture("6-restored", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
     }
@@ -615,9 +612,9 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             $"the app has applied {setting}",
             StepLimit,
             () => CountCaptures() > before
-                && app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
+                && HasWords
                 && app.GetDetail("covering windows") == "none",
-            () => $"{app.DescribePageStatus()}, captures {before} before and {CountCaptures()} now, covering windows {app.GetDetail("covering windows")}, covering window {app.GetDetail("covering window")}");
+            () => $"{app.DescribePageStatus()}, captures {before} before and {CountCaptures()} now, covering windows {app.GetDetail("covering windows")}");
         LogSetting(setting);
         var (shown, _) = CountWords();
         if (shown < minimumWords)
@@ -636,55 +633,17 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         log.Write($"Measured: {setting}: {shown} of {total} words; not emphasised: {app.GetDetail("not emphasised")}.");
     }
 
-    /// <summary>The emphasis has to move on to the window in front, and back.</summary>
-    private void CheckOtherWindow(Picture with)
-    {
-        using (var other = new OwnWindow("Window for the start test", () => new System.Windows.Controls.TextBox
-        {
-            Text = TestPage.ShortText,
-            FontSize = 18,
-            IsReadOnly = true,
-            AcceptsReturn = true,
-        }))
-        {
-            Raise(other.Handle);
-            var bounds = GetBounds(other.Handle);
-            Click(bounds.Left + 200, bounds.Bottom - 20);
-            app.WaitUntil("the other window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == other.Handle, AppDriver.DescribeFront);
-            app.WaitUntil(
-                "the emphasis has moved to the other window",
-                StepLimit,
-                () => app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal)
-                    && app.FindPageOverlay() is var overlay and not 0
-                    && GetVisibleWindowsAbove(other.Handle).FirstOrDefault() == overlay
-                    && GetBounds(overlay).Left >= bounds.Left && GetBounds(overlay).Right <= bounds.Right,
-                () => $"{app.DescribePageStatus()}; the overlay is {AppDriver.Describe(app.FindPageOverlay())}, the window {bounds}");
-            AppDriver.Save(Capture(bounds), Path.Combine(outputFolder, $"{name}-other-window.png"));
-            BringToFront();
-        }
-
-        TakePicture("back-in-front", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
-        CheckOverlay();
-    }
-
     /// <summary>
     /// Changes the text and films what can be seen. Every picture has to show the new text, either in its original look
     /// or correctly emphasised. Anything else is old text above new, which may last only for a moment.
     /// </summary>
     private void CheckContent(Action change)
     {
-        var limit = TimeSpan.FromMilliseconds(1500);
+        var limit = TimeSpan.FromMilliseconds(1000);
         TakePicture("before-change");
-        var frames = new List<(TimeSpan Time, Picture Picture)>();
         change();
         SetPointer();
-        var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(4))
-        {
-            var time = clock.Elapsed;
-            frames.Add((time, Capture(GetVisibleBounds(_window))));
-            Thread.Sleep(50);
-        }
+        var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4));
 
         var with = TakePicture("changed-with");
         CheckOverlay();
@@ -702,6 +661,11 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var old = frames.FindLastIndex(frame =>
             frame.Picture.DifferenceTo(with) >= ClearChange && frame.Picture.DifferenceTo(without) >= ClearChange);
         var last = old < 0 ? TimeSpan.Zero : frames[old].Time;
+        var done = frames.FindIndex(frame => frame.Picture.DifferenceTo(with) < ClearChange);
+        log.Write(done < 0
+            ? "Measured: the new text was not completely emphasised within the film."
+            : FormattableString.Invariant(
+                $"Measured: the new text was completely emphasised {frames[done].Time.TotalMilliseconds:0} ms after the change."));
         log.Write(FormattableString.Invariant(
             $"Measured: after the change, old text was seen for at most {last.TotalMilliseconds:0} ms ({frames.Count} pictures in {frames[^1].Time.TotalMilliseconds:0} ms)."));
         if (last > limit)
@@ -720,23 +684,50 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         TakePicture("7-resized");
     }
 
-    /// <summary>After scrolling, emphasised and original text have to lie on each other again.</summary>
+    /// <summary>
+    /// Something changes away from the text, again and again. The emphasis of the text must not even blink.
+    /// </summary>
+    private void CheckChangeElsewhere(Action<TimeSpan> change, Func<NativeRect> findUnchanged)
+    {
+        var area = findUnchanged();
+        SetPointer();
+        var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4), change)
+            .ConvertAll(frame => (frame.Time, Part(frame.Picture, area)));
+        var with = Part(TakePicture("elsewhere-with"), area);
+        SwitchOff();
+        var without = Part(TakePicture("elsewhere-without"), area);
+        SwitchOn(StepLimit);
+        Flicker.Check("while something changed elsewhere", frames, with, without, TimeSpan.Zero, log, outputFolder, name);
+    }
+
+    /// <summary>
+    /// Scrolls a little and films it. As soon as lines that could be seen before stand in their new place, their emphasis has
+    /// to be there, too. At the end, emphasised and original text have to lie on each other again.
+    /// </summary>
     private void CheckScroll()
     {
+        // In the pictures of the test, the app is slower: it has to take its overlay out of the screen for each of its own.
+        var limit = TimeSpan.FromMilliseconds(500);
         var bounds = GetBounds(_window);
         var before = TakePicture("8-before-scrolling");
-        ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 5);
+
+        // Lines in the middle were visible further down before.
+        var middle = new NativeRect(
+            bounds.Left + 40,
+            bounds.Top + ((bounds.Bottom - bounds.Top) * 35 / 100),
+            bounds.Right - 60,
+            bounds.Top + ((bounds.Bottom - bounds.Top) * 55 / 100));
+        var movedBefore = app.GetNumber("words moved");
+        ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 2);
+        var frames = app.Film(() => middle, TimeSpan.FromSeconds(3));
         var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange,
             _ => "expected another picture than before scrolling");
-
-        // Time for the text to return; a picture right after scrolling could show the original.
-        Thread.Sleep(1500);
-        with = TakePicture("9-scrolled-with");
         CheckOverlay();
+        log.Write($"Measured: scrolling moved the emphasis of {app.GetNumber("words moved") - movedBefore} words along.");
         SwitchOff();
         var without = TakePicture("10-scrolled-without");
 
-        // The lower half: the page has text there in every position.
+        // The lower half: the page has text there in every position. Much of it is new.
         var area = new NativeRect(
             with.Left + 40, with.Top + (with.Height / 2), with.Left + with.Width - 60, with.Top + with.Height - 50);
         CompareInk(Part(with, area), Part(without, area));
@@ -745,6 +736,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             throw new StartTestException(
                 $"After scrolling, the text with overlay is not bolder than without. Actual: {DescribeInk(Part(with, area), Part(without, area))}.");
         }
+
+        Flicker.Check("after scrolling", frames, Part(with, middle), Part(without, middle), limit, log, outputFolder, name);
     }
 
     public static NativeRect ToRect(AutomationElement? element, string what)
