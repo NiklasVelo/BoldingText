@@ -59,7 +59,15 @@ dotnet publish src/BoldingText.App -c Release -r win-x64 --self-contained true -
 
 Keep all files of that folder together; the exe needs them.
 
-The library and its tests also run on Linux and macOS. The app can be compiled there, but not started.
+To check on Windows that this exe starts, switches the overlay and closes again (this uses the mouse and keyboard for
+a few seconds and stores pictures of the test window):
+
+```
+dotnet run --project tests/BoldingText.StartTest -- publish/win-x64/BoldingText.exe artifacts/start-test
+```
+
+The library and its tests also run on Linux and macOS. The app and the start test can be compiled there, but
+not started.
 
 How it works inside: [docs/architecture.md](docs/architecture.md).
 

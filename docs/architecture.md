@@ -5,6 +5,7 @@
 | `BoldingText.Core` | Word rules, reading rules, layout, change tracking | Any system |
 | `BoldingText.App` | WPF app: UI Automation, Win32 calls, overlay window, test window | Windows |
 | `BoldingText.Core.Tests` | Tests for the library | Any system |
+| `BoldingText.StartTest` | Starts the built app and uses it from outside | Windows |
 
 Everything that can be decided without Windows lives in the library, so that it can be tested without a screen.
 The name shown to users is set once, as `Product` in `Directory.Build.props`.
@@ -44,9 +45,21 @@ every 75 ms while the overlay is on.
 - **Types that carry screen text leave it out of `ToString()`**, and caught errors are not logged.
 - **The shortcut avoids Ctrl+Alt**, which equals AltGr on many keyboard layouts.
 
+## Start test
+
+`BoldingText.StartTest` runs in the build workflow after publishing. It starts the published exe on the desktop of the
+runner and needs no test mode in the app: it finds the window through UI Automation, presses the real shortcut and
+clicks the real check box.
+
+It passes only if the window opens, the overlay lies on the text and lets clicks through, the picture changes when the
+overlay goes off and changes back when it comes on, the text is bolder with the overlay, and the app closes with exit
+code 0. Every step has a time limit, and so has the whole run. If the desktop allows no input or pictures, the test
+fails instead of skipping those checks. The pictures and the log are kept as the artifact `start-test`.
+
 ## Known limits
 
 - Selection and cursor are hidden where they lie under a redrawn word.
 - Words that wrap inside, and lines cut off at the edge, are not emphasised.
 - Reading takes several requests per word. Long pages in other programs will need fewer, larger requests.
-- The Windows part has no automated tests yet.
+- The start test covers the overlay on the test window at one scale. Moving, scrolling, editing, the password field and
+  monitors with different scaling have no automated Windows test yet.

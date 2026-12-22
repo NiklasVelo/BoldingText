@@ -47,3 +47,19 @@ jobs:
           path: publish/win-x64
           if-no-files-found: error
           retention-days: 14
+
+      # Starts the published app on the desktop of the runner. The program has its own, shorter time limits;
+      # the one here is for the case that it hangs itself.
+      - name: Start test
+        timeout-minutes: 4
+        run: >
+          dotnet run --project tests/BoldingText.StartTest --configuration Release --no-build --
+          publish/win-x64/BoldingText.exe artifacts/start-test
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: start-test
+          path: artifacts/start-test
+          if-no-files-found: warn
+          retention-days: 14

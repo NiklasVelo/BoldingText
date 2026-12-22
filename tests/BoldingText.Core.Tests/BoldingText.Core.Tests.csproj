@@ -13,5 +13,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="..\..\src\BoldingText.Core\BoldingText.Core.csproj" />
+    <!-- The start test runs only on Windows, but how it compares pictures can be tested anywhere. -->
+    <Compile Include="..\BoldingText.StartTest\Picture.cs" Link="Picture.cs" />
   </ItemGroup>
 </Project>
