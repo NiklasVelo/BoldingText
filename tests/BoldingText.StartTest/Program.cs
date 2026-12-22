@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using BoldingText.StartTest;
@@ -7,6 +8,8 @@ using static BoldingText.StartTest.NativeMethods;
 // Starts the built app on a real desktop and uses it from outside: on its own window, on Notepad and on Edge. Every
 // part runs even if an earlier one failed, and the test passes only if all of them do. Nothing is skipped silently: a
 // missing program is a failure that starts with "GAP".
+// With "--annotate", it sums up the log of such a run as annotations for GitHub instead. That is a separate step, so
+// that it also works after a crash.
 // Exit codes: 0 = passed, 1 = failed, 2 = time limit reached, 64 = wrong arguments.
 
 const string statusActive = "The overlay is active.";
@@ -18,14 +21,31 @@ const double clearChange = 0.005;
 var totalLimit = TimeSpan.FromMinutes(7);
 var stepLimit = TimeSpan.FromSeconds(15);
 
+string[] partNames = ["test window", "messages", "notepad", "edge", "closing"];
+
+if (args is ["--annotate", var folder])
+{
+    var logFile = Path.Combine(folder, "start-test.log");
+    Console.OutputEncoding = new UTF8Encoding(false);
+    foreach (var annotation in LogReport.Summarize(File.Exists(logFile) ? File.ReadAllLines(logFile) : [], partNames))
+    {
+        Console.WriteLine(annotation);
+    }
+
+    return 0;
+}
+
 if (args.Length != 2 || !File.Exists(args[0]))
 {
     Console.Error.WriteLine("Usage: BoldingText.StartTest <path of BoldingText.exe> <output folder>");
+    Console.Error.WriteLine("   or: BoldingText.StartTest --annotate <output folder of an earlier run>");
     return 64;
 }
 
 var output = Directory.CreateDirectory(args[1]).FullName;
-var log = new Log(Path.Combine(output, "start-test.log"));
+var logPath = Path.Combine(output, "start-test.log");
+File.Delete(logPath); // Of an earlier run.
+var log = new Log(logPath);
 var work = Directory.CreateTempSubdirectory("BoldingText-start-test-").FullName;
 var failed = new List<string>();
 
@@ -36,7 +56,8 @@ TargetProgram? other = null;
 using var watchdog = new Timer(
     _ =>
     {
-        log.Write($"FAILED: The time limit of {totalLimit.TotalMinutes:0} minutes was reached.");
+        log.Write($"FAILED: The whole test has a time limit. Expected: done within {totalLimit.TotalMinutes:0} minutes. Actual: still in this part.");
+        log.Write(LogReport.End("time limit"));
         running?.Kill();
         other?.Dispose();
         Environment.Exit(2);
@@ -95,24 +116,36 @@ finally
     TryDelete(work);
 }
 
-log.Write(failed.Count == 0 ? "PASSED" : "FAILED: " + string.Join(", ", failed));
+log.Write(LogReport.End(failed.Count == 0 ? LogReport.Passed : LogReport.Failed + " in " + string.Join(", ", failed)));
 return failed.Count == 0 ? 0 : 1;
 
 void Part(string name, Action test, Action? recordFailure = null)
 {
-    log.Write($"--- {name} ---");
+    log.Write(LogReport.Header(name));
+    var result = LogReport.Passed;
     try
     {
         test();
+        if (failed.Contains(name))
+        {
+            // A single check failed, but the part could go on.
+            result = LogReport.Failed;
+            recordFailure?.Invoke();
+        }
     }
 #pragma warning disable CA1031 // The other parts should still run.
     catch (Exception e)
 #pragma warning restore CA1031
     {
         failed.Add(name);
-        log.Write($"FAILED: {name}: {Describe(e)}");
+        result = e is StartTestException && e.Message.StartsWith(LogReport.Gap, StringComparison.Ordinal)
+            ? LogReport.Gap
+            : LogReport.Failed;
+        log.Write($"FAILED: {Describe(e)}");
         recordFailure?.Invoke();
     }
+
+    log.Write(LogReport.Result(result));
 }
 
 void TestProgram(AppDriver app, string name, Func<TargetProgram> start, Action<PageTest, TargetProgram> test)
@@ -152,10 +185,11 @@ void TestOwnWindow(AppDriver app)
     app.WaitForStatus(statusOff, stepLimit);
     var without = app.TakePicture("2-without-overlay", stepLimit, area => area.DifferenceTo(with) >= clearChange);
     log.Write(FormattableString.Invariant(
-        $"With and without overlay differ in {without.DifferenceTo(with):P2} of the pixels; ink {with.Ink():P2} and {without.Ink():P2}."));
+        $"Measured: with and without overlay differ in {without.DifferenceTo(with):P2} of the pixels; ink {with.Ink():P2} and {without.Ink():P2}."));
     if (with.Ink() <= without.Ink())
     {
-        throw new StartTestException("The text with overlay is not bolder than the text without.");
+        throw new StartTestException(
+            $"The text with overlay is not bolder than without. Actual: {PageTest.DescribeInk(with, without)}.");
     }
 
     app.ClickEnabledBox();
@@ -170,7 +204,7 @@ void TestOwnWindow(AppDriver app)
 
 void TestMessages(AppDriver app)
 {
-    ExpectMessage(app, "password", "Only a password field was found here.", () => new PasswordBox { Password = "not to be read" });
+    ExpectMessage(app, "password", "Only a password field was found here.", () => new PasswordBox { Password = TestPage.Secret });
     ExpectMessage(app, "no-text", "No readable text found in this window.", () => new Button { Content = "A window without text" });
 }
 
@@ -180,7 +214,7 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
     Raise(window.Handle);
     var bounds = GetBounds(window.Handle);
     Click(bounds.Left + 200, bounds.Bottom - 40);
-    app.WaitUntil("the small window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == window.Handle);
+    app.WaitUntil("the small window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == window.Handle, AppDriver.DescribeFront);
 
     PressKeys(0x11, 0x10, 0x78);
     app.WaitForPageStatus(message, stepLimit);
@@ -188,11 +222,12 @@ void ExpectMessage(AppDriver app, string name, string message, Func<System.Windo
         AutomationElement.RootElement
             .FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "Notice"))?
             .FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "NoticeText"))?
-            .Current.Name.StartsWith(message, StringComparison.Ordinal) == true);
+            .Current.Name.StartsWith(message, StringComparison.Ordinal) == true,
+        app.DescribePageStatus);
     AppDriver.Save(Capture(bounds), Path.Combine(output, $"message-{name}.png"));
     if (GetForegroundWindow() != window.Handle)
     {
-        throw new StartTestException("The message took the focus.");
+        throw new StartTestException($"The message took the focus. Actual: {AppDriver.DescribeFront()}.");
     }
 
     app.WaitUntil("no overlay is left", stepLimit, () => app.FindPageOverlay() == 0);
@@ -220,34 +255,65 @@ void TestEdge(PageTest test, TargetProgram edge) => test.Run(
         }
 
         var serif = Both("serif");
-        Check("another font is emphasised", serif.With.Ink() > serif.Without.Ink() && serif.With.DifferenceTo(serif.Without) >= clearChange);
+        Check(
+            "another font is emphasised: more ink and a clear difference",
+            serif.With.Ink() > serif.Without.Ink() && serif.With.DifferenceTo(serif.Without) >= clearChange,
+            PageTest.DescribeInk(serif.With, serif.Without));
 
         // On a dark background, bolder text means more light.
         var dark = Both("dark");
-        Check("light text on a dark background is emphasised", dark.With.Ink() < dark.Without.Ink() && dark.With.DifferenceTo(dark.Without) >= clearChange);
-        Check("the dark background keeps its colour", dark.With.MainColor() == dark.Without.MainColor());
+        Check(
+            "light text on a dark background is emphasised: less ink and a clear difference",
+            dark.With.Ink() < dark.Without.Ink() && dark.With.DifferenceTo(dark.Without) >= clearChange,
+            PageTest.DescribeInk(dark.With, dark.Without));
+        Check(
+            "the dark background keeps its colour",
+            dark.With.MainColor() == dark.Without.MainColor(),
+            $"#{dark.With.MainColor():X6} with and #{dark.Without.MainColor():X6} without overlay");
 
         var gradient = Both("gradient");
-        Check("text on a gradient stays as it is", gradient.With.DifferenceTo(gradient.Without) == 0);
+        Check(
+            "text on a gradient stays as it is, without a different pixel",
+            gradient.With.DifferenceTo(gradient.Without) == 0,
+            PageTest.DescribeInk(gradient.With, gradient.Without));
 
         var secret = Both("secret");
-        Check("the password field stays as it is", secret.With.DifferenceTo(secret.Without) == 0);
         Check(
-            "the page has a password field",
-            edge.Find("secret")!.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is true);
+            "the password field stays as it is, without a different pixel",
+            secret.With.DifferenceTo(secret.Without) == 0,
+            PageTest.DescribeInk(secret.With, secret.Without));
 
-        void Check(string what, bool passed)
+        // Never the value of the field, only whether it is one.
+        var isPassword = edge.Find("secret")!.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
+        Check("the page has a password field", isPassword is true, isPassword is bool answer ? $"{answer}" : "no answer");
+
+        void Check(string what, bool passed, string actual)
         {
-            log.Write($"{(passed ? "OK" : "FAILED")}: edge: {what}.");
-            if (!passed && !failed.Contains("edge: " + what))
+            log.Write(passed ? $"OK: {what}." : $"FAILED: Expected: {what}. Actual: {actual}.");
+            if (!passed && !failed.Contains("edge"))
             {
                 // The remaining checks say more about the cause than stopping here would.
-                failed.Add("edge: " + what);
+                failed.Add("edge");
             }
         }
     });
 
-static string Describe(Exception e) => e is StartTestException ? e.Message : e.ToString();
+// The message, and where it happened: the topmost lines of the stack are enough for that.
+static string Describe(Exception e)
+{
+    var text = new StringBuilder();
+    for (var error = e; error is not null && text.Length < 3000; error = error.InnerException)
+    {
+        text.Append(text.Length > 0 ? "\nCaused by " : string.Empty);
+        text.Append(error is StartTestException ? error.Message : $"{error.GetType().FullName}: {error.Message}");
+        foreach (var line in (error.StackTrace ?? string.Empty).ReplaceLineEndings("\n").Split('\n').Take(6))
+        {
+            text.Append('\n').Append(line);
+        }
+    }
+
+    return text.ToString();
+}
 
 void TryDelete(string folder)
 {

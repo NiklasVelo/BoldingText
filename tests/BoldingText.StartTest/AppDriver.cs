@@ -93,18 +93,33 @@ internal sealed class AppDriver : IDisposable
     }
 
     public void WaitForPageStatus(string start, TimeSpan timeout) => WaitUntil(
-        $"the app says \"{start}\" about the window", timeout, () => PageStatus.StartsWith(start, StringComparison.Ordinal));
+        $"the app says \"{start}\" about the window",
+        timeout,
+        () => PageStatus.StartsWith(start, StringComparison.Ordinal),
+        DescribePageStatus);
+
+    public string DescribePageStatus() => $"the app says \"{PageStatus}\" ({(PageDetails is { Length: > 0 } text ? text : "no numbers")})";
 
     /// <summary>Makes the window the active one by a click on a place without function.</summary>
     public void Activate()
     {
         var text = BoundsOf("StatusText");
         Click(text.Left + 4, (text.Top + text.Bottom) / 2);
-        WaitUntil("the test window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == _window);
+        WaitUntil(
+            "the test window is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == _window, DescribeFront);
     }
 
     public void WaitForStatus(string start, TimeSpan timeout) => WaitUntil(
-        $"the window says \"{start}\"", timeout, () => HasStatus(start));
+        $"the window says \"{start}\"",
+        timeout,
+        () => HasStatus(start),
+        () => $"it says \"{Find("StatusText")?.Current.Name}\"");
+
+    /// <summary>The window in front, without its title: that could be private.</summary>
+    public static string DescribeFront() => $"in front is {Describe(GetForegroundWindow())}";
+
+    public static string Describe(nint window) =>
+        window == 0 ? "no window" : $"a window of the class {GetClass(window)} at {GetBounds(window)}";
 
     public bool HasStatus(string start) =>
         Find("StatusText")?.Current.Name.StartsWith(start, StringComparison.Ordinal) == true;
@@ -162,6 +177,7 @@ internal sealed class AppDriver : IDisposable
 
         Picture? whole = null;
         Picture? last = null;
+        var difference = 1.0;
         try
         {
             WaitUntil($"picture \"{name}\" is steady and as expected", timeout, () =>
@@ -174,10 +190,14 @@ internal sealed class AppDriver : IDisposable
                     text.Top - window.Top + 4,
                     text.Right - text.Left - 32,
                     text.Bottom - text.Top - 8);
-                var steady = last is not null && area.DifferenceTo(last) < 0.0005;
+                var previous = last;
+                var steady = previous is not null && area.DifferenceTo(previous) < 0.0005;
                 last = area;
+                difference = previous is null ? 1 : area.DifferenceTo(previous);
                 return steady && condition?.Invoke(area) != false;
-            });
+            },
+            () => FormattableString.Invariant(
+                $"the last two pictures differ in {difference:P2} (steady is below 0.05 %), ink {last?.Ink():P2}"));
         }
         finally
         {
@@ -288,9 +308,14 @@ internal sealed class AppDriver : IDisposable
             : new NativeRect((int)bounds.Left, (int)bounds.Top, (int)bounds.Right, (int)bounds.Bottom);
     }
 
-    public void WaitUntil(string what, TimeSpan timeout, Func<bool> condition)
+    /// <param name="what">What is expected, for the log.</param>
+    /// <param name="timeout">How long to wait.</param>
+    /// <param name="condition">Asked again and again.</param>
+    /// <param name="describeActual">Says what is the case instead if the time is over. Must not contain screen text.</param>
+    public void WaitUntil(string what, TimeSpan timeout, Func<bool> condition, Func<string>? describeActual = null)
     {
         var clock = Stopwatch.StartNew();
+        string? error = null;
         while (true)
         {
             if (_process.HasExited)
@@ -309,14 +334,33 @@ internal sealed class AppDriver : IDisposable
             catch (Exception e) when (e is ElementNotAvailableException or TimeoutException)
             {
                 // The window is still being built or busy; try again.
+                error = e.GetType().Name;
             }
 
             if (clock.Elapsed > timeout)
             {
-                throw new StartTestException($"Waited {timeout.TotalSeconds:0} s in vain until {what}.");
+                var actual = describeActual is null ? null : Try(describeActual);
+                throw new StartTestException(
+                    $"Waited {timeout.TotalSeconds:0} s in vain until {what}."
+                    + (actual is null ? string.Empty : $" Actual: {actual}.")
+                    + (error is null ? string.Empty : $" Last error while asking: {error}."));
             }
 
             Thread.Sleep(PollInterval);
+        }
+    }
+
+    private static string Try(Func<string> describe)
+    {
+        try
+        {
+            return describe();
+        }
+#pragma warning disable CA1031 // What was expected must be reported in any case.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return $"unknown ({e.GetType().Name})";
         }
     }
 

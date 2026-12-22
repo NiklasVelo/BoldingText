@@ -6,6 +6,9 @@ namespace BoldingText.StartTest;
 /// <summary>Writes the files that the other programs open. They need no network.</summary>
 internal static class TestPage
 {
+    /// <summary>What stands in every password field of the test. Must not turn up anywhere else.</summary>
+    public const string Secret = "not to be read";
+
     private static readonly string[] Sentences =
     [
         "At five o'clock the harbour belongs to the gulls and the first boats come back.",
@@ -53,7 +56,7 @@ internal static class TestPage
             <p id="gradient">{{Paragraph(5, 1)}}</p>
             <form>
               <label for="user">User name</label> <input id="user" value="Jane Example">
-              <label for="secret">Password</label> <input id="secret" type="password" value="not to be read">
+              <label for="secret">Password</label> <input id="secret" type="password" value="{{Secret}}">
             </form>
             {{rest}}
             <p id="end">The end.</p>

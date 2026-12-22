@@ -305,6 +305,9 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsWindow(nint window);
 
+    [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    public static extern uint GetDpi(nint window);
+
     [DllImport("user32.dll")]
     public static extern nint GetForegroundWindow();
 

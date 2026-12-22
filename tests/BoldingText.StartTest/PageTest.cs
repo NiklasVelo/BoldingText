@@ -31,16 +31,19 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
         var clock = Stopwatch.StartNew();
         SwitchOn(FirstLimit);
-        log.Write($"{name}: first switched on after {clock.ElapsedMilliseconds} ms.");
+        log.Write($"Measured: first switched on after {clock.ElapsedMilliseconds} ms.");
         target.LogTextFacts();
         CheckOverlay();
         if (GetForegroundWindow() != _window)
         {
-            throw new StartTestException("The overlay took the focus from the window.");
+            throw new StartTestException($"The overlay took the focus from the window. Actual: {AppDriver.DescribeFront()}.");
         }
 
         var text = find();
-        var with = TakePicture("2-with", picture => IsBolder(Part(picture, text), Part(without, text)));
+        var with = TakePicture(
+            "2-with",
+            picture => IsBolder(Part(picture, text), Part(without, text)),
+            picture => "expected bolder text; " + DescribeInk(Part(picture, text), Part(without, text)));
         CompareInk(Part(with, text), Part(without, text));
         CheckClicksGoThrough(text);
         checkDetails?.Invoke(without, with, GetBounds(_window));
@@ -50,7 +53,6 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CheckMinimize(with);
         CheckResize();
         CheckScroll();
-        log.Write($"PASSED: {name}");
     }
 
     /// <summary>The overlay has to disappear with the window, and the app has to go on.</summary>
@@ -60,7 +62,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         SwitchOn(StepLimit);
         NativeMethods.Close(_window);
         app.WaitForPageStatus("The window was closed.", StepLimit);
-        app.WaitUntil("the overlay has gone with the window", StepLimit, () => app.FindPageOverlay() == 0);
+        app.WaitUntil("the overlay has gone with the window", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
     }
 
     public Picture Part(Picture whole, NativeRect area)
@@ -69,22 +71,30 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         return whole.Crop(area.Left - window.Left, area.Top - window.Top, area.Right - area.Left, area.Bottom - area.Top);
     }
 
+    /// <summary>Stores what helps to find the cause. Each piece on its own: the app or the program may be gone.</summary>
     public void RecordFailure()
+    {
+        Record("the status of the app", () => log.Write($"Measured: at the failure, {app.DescribePageStatus()}."));
+        Record("the window in front", () => log.Write($"Measured: at the failure, {AppDriver.DescribeFront()}."));
+        if (IsWindow(_window))
+        {
+            Record("the picture", () =>
+                AppDriver.Save(Capture(GetBounds(_window)), Path.Combine(outputFolder, $"{name}-failure.png")));
+            Record("the facts about the text", target.LogTextFacts);
+        }
+    }
+
+    private void Record(string what, Action record)
     {
         try
         {
-            if (IsWindow(_window))
-            {
-                AppDriver.Save(Capture(GetBounds(_window)), Path.Combine(outputFolder, $"{name}-failure.png"));
-            }
-
-            log.Write($"{name}: the app says \"{app.PageStatus}\" ({app.PageDetails}).");
+            record();
         }
 #pragma warning disable CA1031 // The original failure must be reported in any case.
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            log.Write("The failure could not be recorded: " + e.Message);
+            log.Write($"Could not record {what}: {e.GetType().Name}: {e.Message}");
         }
     }
 
@@ -94,8 +104,23 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     [GeneratedRegex(@"(\d+) of (\d+) words")]
     private static partial Regex WordCount();
 
-    private void CompareInk(Picture with, Picture without) => log.Write(FormattableString.Invariant(
-        $"{name}: with and without overlay differ in {with.DifferenceTo(without):P2} of the pixels; ink {with.Ink():P2} and {without.Ink():P2}."));
+    private void CompareInk(Picture with, Picture without) => log.Write($"Measured: {DescribeInk(with, without)}.");
+
+    public static string DescribeInk(Picture with, Picture without) => FormattableString.Invariant(
+        $"with and without overlay differ in {with.DifferenceTo(without):P2} of the pixels (clear is {ClearChange:P2}), ink {with.Ink():P2} and {without.Ink():P2}");
+
+    private static string DescribeSame(Picture picture, Picture expected) => FormattableString.Invariant(
+        $"expected the same picture as in step 2, but {picture.DifferenceTo(expected):P2} of the pixels differ (limit {ClearChange:P2})");
+
+    /// <summary>The windows that matter for the place of the overlay.</summary>
+    private string DescribeOrder()
+    {
+        var overlay = app.FindPageOverlay();
+        var above = GetVisibleWindowsAbove(_window);
+        return $"the target is {(IsWindow(_window) ? AppDriver.Describe(_window) : "closed")}, the overlay is {AppDriver.Describe(overlay)}, "
+            + $"position {above.IndexOf(overlay)} of {above.Count} above the target (0 is directly above; -1 is not above), "
+            + $"directly above is {AppDriver.Describe(above.FirstOrDefault())}";
+    }
 
     private void SwitchOn(TimeSpan limit)
     {
@@ -119,14 +144,16 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             }
 
             return app.PageStatus.StartsWith("Emphasis is on.", StringComparison.Ordinal);
-        });
-        log.Write($"{name}: {app.PageStatus} Read and placed in {app.PageDetails}. The app answered within {slowest} ms.");
+        },
+        app.DescribePageStatus);
+        log.Write($"Measured: {app.PageStatus} Read and placed in {app.PageDetails}. The app answered within {slowest} ms.");
 
         var count = WordCount().Match(app.PageStatus);
         var (shown, total) = (Number(count.Groups[1].Value), Number(count.Groups[2].Value));
         if (shown < 20 || shown < total * 0.6)
         {
-            throw new StartTestException($"Only {shown} of {total} words are emphasised.");
+            throw new StartTestException(
+                $"Expected at least 20 words and 60 % of them emphasised. Actual: {shown} of {total}; {app.PageDetails}.");
         }
 
         static int Number(string text) => int.TryParse(text, CultureInfo.InvariantCulture, out var value) ? value : 0;
@@ -136,7 +163,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     {
         PressKeys(0x11, 0x10, 0x78);
         app.WaitForPageStatus("Off.", StepLimit);
-        app.WaitUntil("the overlay has gone", StepLimit, () => app.FindPageOverlay() == 0);
+        app.WaitUntil("the overlay has gone", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
     }
 
     private void BringToFront()
@@ -149,15 +176,17 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             Click((bounds.Left + bounds.Right) / 2, bounds.Top + 14);
         }
 
-        app.WaitUntil($"{name} is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == _window);
+        app.WaitUntil($"{name} is active", TimeSpan.FromSeconds(5), () => GetForegroundWindow() == _window, AppDriver.DescribeFront);
     }
 
     /// <summary>
     /// Takes a picture of the window as soon as two in a row are equal and the condition holds. The last picture is
     /// stored even if that never happens.
     /// </summary>
-    private Picture TakePicture(string step, Func<Picture, bool>? condition = null)
+    private Picture TakePicture(
+        string step, Func<Picture, bool>? condition = null, Func<Picture, string>? describe = null)
     {
+        var difference = 1.0;
         // Out of the way, or things light up below it.
         SetPointer();
         Picture? last = null;
@@ -166,11 +195,14 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             app.WaitUntil($"picture \"{name}-{step}\" is steady and as expected", StepLimit, () =>
             {
                 var picture = Capture(GetBounds(_window));
-                var steady = last?.Width == picture.Width && last.Height == picture.Height
-                    && picture.DifferenceTo(last) < 0.0005;
+                difference = last?.Width == picture.Width && last.Height == picture.Height ? picture.DifferenceTo(last) : 1;
                 last = picture;
-                return steady && condition?.Invoke(picture) != false;
-            });
+                return difference < 0.0005 && condition?.Invoke(picture) != false;
+            },
+            () => FormattableString.Invariant(
+                $"the last two pictures differ in {difference:P2} (steady is below 0.05 %)")
+                + (last is not null && describe is not null ? "; " + describe(last) : string.Empty)
+                + $"; {app.DescribePageStatus()}");
         }
         finally
         {
@@ -201,13 +233,16 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var (inner, outer) = (GetBounds(overlay), GetBounds(_window));
         return inner.Left >= outer.Left && inner.Top >= outer.Top && inner.Right <= outer.Right && inner.Bottom <= outer.Bottom
             && inner.Right - inner.Left > 300 && inner.Bottom - inner.Top > 300;
-    });
+    },
+    DescribeOrder);
 
     private void CheckClicksGoThrough(NativeRect text)
     {
-        if (GetWindowAt((text.Left + text.Right) / 2, (text.Top + text.Bottom) / 2) != _window)
+        var reached = GetWindowAt((text.Left + text.Right) / 2, (text.Top + text.Bottom) / 2);
+        if (reached != _window)
         {
-            throw new StartTestException("A click on the text would not reach the window.");
+            throw new StartTestException(
+                $"A click on the text would not reach the window. Actual: it reaches {AppDriver.Describe(reached)}.");
         }
 
         log.Write($"OK: {name}: clicks go through the overlay, and the window kept the focus.");
@@ -223,9 +258,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         {
             var after = GetBounds(overlay);
             return Math.Abs(after.Left - before.Left - 60) <= 1 && Math.Abs(after.Top - before.Top - 40) <= 1;
-        });
-        log.Write($"{name}: the overlay followed after at most {clock.ElapsedMilliseconds} ms.");
-        TakePicture("3-moved", picture => picture.DifferenceTo(with) < ClearChange);
+        },
+        () => $"it was at {before} and is at {GetBounds(overlay)}; expected 60 further right and 40 further down");
+        log.Write($"Measured: the overlay followed after at most {clock.ElapsedMilliseconds} ms.");
+        TakePicture("3-moved", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
     }
 
@@ -238,20 +274,21 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         {
             var above = GetVisibleWindowsAbove(_window);
             return above.IndexOf(app.FindPageOverlay()) == 0 && above.Contains(app.Window);
-        });
+        },
+        DescribeOrder);
         TakePicture("4-covered");
         BringToFront();
-        TakePicture("5-in-front-again", picture => picture.DifferenceTo(with) < ClearChange);
+        TakePicture("5-in-front-again", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
     }
 
     private void CheckMinimize(Picture with)
     {
         Minimize(_window);
-        app.WaitUntil("the overlay hides with the window", StepLimit, () => app.FindPageOverlay() == 0);
+        app.WaitUntil("the overlay hides with the window", StepLimit, () => app.FindPageOverlay() == 0, DescribeOrder);
         Restore(_window);
         BringToFront();
-        TakePicture("6-restored", picture => picture.DifferenceTo(with) < ClearChange);
+        TakePicture("6-restored", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
         CheckOverlay();
     }
 
@@ -269,7 +306,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var bounds = GetBounds(_window);
         var before = TakePicture("8-before-scrolling");
         ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 5);
-        var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange);
+        var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange,
+            _ => "expected another picture than before scrolling");
 
         // Time for the text to return; a picture right after scrolling could show the original.
         Thread.Sleep(1500);
@@ -284,7 +322,8 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         CompareInk(Part(with, area), Part(without, area));
         if (!IsBolder(Part(with, area), Part(without, area)))
         {
-            throw new StartTestException("After scrolling, the text with overlay is not bolder than without.");
+            throw new StartTestException(
+                $"After scrolling, the text with overlay is not bolder than without. Actual: {DescribeInk(Part(with, area), Part(without, area))}.");
         }
     }
 

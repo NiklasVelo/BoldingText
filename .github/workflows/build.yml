@@ -51,10 +51,20 @@ jobs:
       # Starts the published app on the desktop of the runner and uses it on its own window, on Notepad and on Edge.
       # The program has its own, shorter time limits; the one here is for the case that it hangs itself.
       - name: Start test
+        id: start-test
         timeout-minutes: 9
         run: >
           dotnet run --project tests/BoldingText.StartTest --configuration Release --no-build --
           publish/win-x64/BoldingText.exe artifacts/start-test
+
+      # Artifacts and logs need a login, annotations do not. This reads the log written so far, so it also works if the
+      # step above crashed or ran out of time.
+      - name: Summarize the start test
+        if: ${{ !cancelled() && steps.start-test.outcome != 'skipped' }}
+        timeout-minutes: 2
+        run: >
+          dotnet run --project tests/BoldingText.StartTest --configuration Release --no-build --
+          --annotate artifacts/start-test
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

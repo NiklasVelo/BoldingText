@@ -112,6 +112,10 @@ Every step has a time limit, and so has the whole run. Nothing is skipped silent
 fails with a message that starts with `GAP`. Pictures, times and what the programs report about their text (never the text
 itself) are kept as the artifact `start-test`.
 
+A second step reads the log and shows the result of each part, the cause of a failure and the measurements as annotations
+on the page of the run, which needs no login (`LogReport`). It works from the log alone, so it also reports parts that
+crashed, ran out of time or never started.
+
 ## Known limits
 
 - See the README for what keeps its original look.

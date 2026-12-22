@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using Microsoft.Win32;
 using static BoldingText.StartTest.NativeMethods;
 
@@ -11,6 +12,7 @@ internal sealed class TargetProgram : IDisposable
 {
     private readonly Process _process;
     private readonly Log _log;
+    private bool _factsLogged;
 
     private TargetProgram(Process process, nint window, Log log) => (_process, Window, _log) = (process, window, log);
 
@@ -60,55 +62,81 @@ internal sealed class TargetProgram : IDisposable
         TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));
 
     /// <summary>
-    /// Records how the program describes its text. Holds no text. Uses only requests that change neither focus nor
-    /// selection.
+    /// Records how the program describes its window and its text, once. Holds no text. Uses only requests that change
+    /// neither focus nor selection.
     /// </summary>
     public void LogTextFacts()
     {
-        var clock = Stopwatch.StartNew();
-        var element = AutomationElement.FromHandle(Window).FindFirst(
-            TreeScope.Descendants,
-            new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
-                new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true)));
-        if (element is null)
+        if (_factsLogged)
         {
-            _log.Write("Facts: no document with text found.");
             return;
         }
 
+        _factsLogged = true;
+        Measure($"target window: {AppDriver.Describe(Window)}, {GetDpi(Window)} DPI");
+        var clock = Stopwatch.StartNew();
+        var root = AutomationElement.FromHandle(Window);
+        var hasText = new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true);
+        var element = root.FindFirst(
+            TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document), hasText));
         var found = clock.ElapsedMilliseconds;
+        if (element is null)
+        {
+            var others = root.FindAll(TreeScope.Descendants, hasText).Cast<AutomationElement>().Take(5).Select(Describe);
+            Measure($"no document with text found in {found} ms. Other elements with text: {string.Join(" | ", others)}");
+            return;
+        }
+
+        Measure($"text element, found in {found} ms: {Describe(element)}");
         var pattern = (TextPattern)element.GetCurrentPattern(TextPattern.Pattern);
         clock.Restart();
         var ranges = pattern.GetVisibleRanges();
         var listed = clock.ElapsedMilliseconds;
         clock.Restart();
         var rectangles = ranges.Select(range => range.GetBoundingRectangles()).ToList();
-        var located = clock.ElapsedMilliseconds;
-        var password = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
-        _log.Write(
-            $"Facts: class {element.Current.ClassName}, framework {element.Current.FrameworkId}, "
-            + $"password {(password is bool answer ? answer : "unknown")}, bounds {element.Current.BoundingRectangle}.");
-        _log.Write(
-            $"Facts: element found in {found} ms; {ranges.Length} visible ranges in {listed} ms, "
-            + $"their {rectangles.Sum(list => list.Length)} rectangles in {located} ms.");
-        foreach (var i in new[] { 0, 1, ranges.Length / 2 }.Where(i => i < ranges.Length).Distinct())
-        {
-            var range = ranges[i];
-            string Attribute(AutomationTextAttribute attribute)
-            {
-                var value = range.GetAttributeValue(attribute);
-                return value == TextPattern.MixedAttributeValue ? "mixed"
-                    : value == AutomationElement.NotSupported ? "unknown"
-                    : FormattableString.Invariant($"{value}");
-            }
+        Measure(
+            $"{ranges.Length} visible ranges in {listed} ms, their {rectangles.Sum(list => list.Length)} rectangles in "
+            + $"{clock.ElapsedMilliseconds} ms");
 
-            _log.Write(
-                $"Facts: range {i}: first rectangle {rectangles[i].FirstOrDefault()}, font {Attribute(TextPattern.FontNameAttribute)}, "
-                + $"size {Attribute(TextPattern.FontSizeAttribute)}, weight {Attribute(TextPattern.FontWeightAttribute)}, "
-                + $"colour {Attribute(TextPattern.ForegroundColorAttribute)}, underline {Attribute(TextPattern.UnderlineStyleAttribute)}.");
+        // Neighbouring ranges mostly look the same; these are the first of each look.
+        var looks = new HashSet<string>();
+        for (var i = 0; i < Math.Min(ranges.Length, 40) && looks.Count < 6; i++)
+        {
+            var look = DescribeLook(ranges[i]);
+            if (looks.Add(look))
+            {
+                Measure($"range {i}, first rectangle {(rectangles[i].Length > 0 ? rectangles[i][0] : "none")}: {look}");
+            }
         }
     }
+
+    private static string Describe(AutomationElement element)
+    {
+        var password = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
+        var facts = element.Current;
+        return $"type {facts.ControlType.ProgrammaticName}, class \"{facts.ClassName}\", framework \"{facts.FrameworkId}\", "
+            + $"password {(password is bool answer ? answer : "unknown")}, off screen {facts.IsOffscreen}, at {facts.BoundingRectangle}";
+    }
+
+    private static string DescribeLook(TextPatternRange range)
+    {
+        return $"font {Get(TextPattern.FontNameAttribute)}, size {Get(TextPattern.FontSizeAttribute)} pt, "
+            + $"weight {Get(TextPattern.FontWeightAttribute)}, colour {Get(TextPattern.ForegroundColorAttribute)}, "
+            + $"italic {Get(TextPattern.IsItalicAttribute)}, underline {Get(TextPattern.UnderlineStyleAttribute)}";
+
+        string Get(AutomationTextAttribute attribute)
+        {
+            var value = range.GetAttributeValue(attribute);
+            return value == TextPattern.MixedAttributeValue ? "mixed"
+                : value == AutomationElement.NotSupported ? "unknown"
+                : value is int color && attribute == TextPattern.ForegroundColorAttribute
+                    ? FormattableString.Invariant($"#{color & 0xFF:X2}{(color >> 8) & 0xFF:X2}{(color >> 16) & 0xFF:X2}")
+                    : FormattableString.Invariant($"{value}");
+        }
+    }
+
+    private void Measure(string message) => _log.Write($"Measured: {message}.");
 
     public void Dispose()
     {
@@ -157,8 +185,16 @@ internal sealed class TargetProgram : IDisposable
             Thread.Sleep(200);
         }
 
-        process.Kill(entireProcessTree: true);
+        var others = GetVisibleWindows().Except(before).Take(5).Select(AppDriver.Describe);
+        var message = $"{Path.GetFileName(info.FileName)} showed no window of the class {windowClass} with the title of the test page "
+            + $"in 40 s. Actual: its process {(process.HasExited ? $"ended with exit code {process.ExitCode}" : "is running")}; "
+            + $"new windows: {string.Join(" | ", others)}.";
+        if (!process.HasExited)
+        {
+            process.Kill(entireProcessTree: true);
+        }
+
         process.Dispose();
-        throw new StartTestException($"{Path.GetFileName(info.FileName)} showed no window of the class {windowClass}.");
+        throw new StartTestException(message);
     }
 }
