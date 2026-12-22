@@ -61,10 +61,17 @@ internal static partial class LogReport
     public const string Failed = "FAILED";
     public const string Gap = "GAP";
 
+    /// <summary>
+    /// The computer lacks something the app can do without, such as a language pack. The part has neither passed nor
+    /// failed.
+    /// </summary>
+    public const string NotRun = "NOT RUN";
+
     /// <summary>GitHub shows no more per level and step.</summary>
     public const int MaximumPerLevel = 10;
 
     private const string FailedPrefix = Failed + ": ";
+    private const string NotRunPrefix = NotRun + ": ";
     private const string MeasuredPrefix = "Measured: ";
     private const string OkPrefix = "OK: ";
     private const string AppPrefix = "App: ";
@@ -79,7 +86,7 @@ internal static partial class LogReport
 
     /// <param name="log">The lines of the log; empty if there is none.</param>
     /// <param name="expected">The parts in their order. Those missing from the log are reported too.</param>
-    /// <returns>Failures first, then measurements, then what passed.</returns>
+    /// <returns>Failures first, then what could not be tested, then measurements, then what passed.</returns>
     public static IReadOnlyList<Annotation> Summarize(IEnumerable<string> log, IReadOnlyList<string> expected)
     {
         ArgumentNullException.ThrowIfNull(log);
@@ -123,6 +130,7 @@ internal static partial class LogReport
         return
         [
             .. Limit(results.Where(annotation => annotation.Level == AnnotationLevel.Error)),
+            .. Limit(results.Where(annotation => annotation.Level == AnnotationLevel.Warning)),
             .. Limit([.. measured, .. results.Where(annotation => annotation.Level == AnnotationLevel.Notice)]),
         ];
     }
@@ -150,6 +158,16 @@ internal static partial class LogReport
     {
         var time = FormattableString.Invariant($"{part.Duration:0.0} s");
         var steps = part.TextsOf(OkPrefix);
+        var notRun = part.TextsOf(NotRunPrefix);
+        if (!part.HasFailed && (part.Result == NotRun || (part.Result == Passed && notRun.Count > 0)))
+        {
+            // Never as passed, even if the rest of the part was.
+            return new Annotation(
+                AnnotationLevel.Warning,
+                $"Start test: {part.Name}: {NotRun}",
+                $"{NotRun}: {(notRun.Count > 0 ? string.Join('\n', notRun) : "no reason given")}\n{steps.Count} other steps passed.");
+        }
+
         if (part.Result == Passed && !part.HasFailed)
         {
             return new Annotation(
@@ -175,6 +193,11 @@ internal static partial class LogReport
             text.Append('\n').Append(failure);
         }
 
+        foreach (var reason in notRun)
+        {
+            text.Append('\n').Append(NotRunPrefix).Append(reason);
+        }
+
         text.Append("\nLast step that passed: ").Append(steps.Count > 0 ? steps[^1] : "none");
 
         // The end of the app's error output and other remarks help to find the cause.
@@ -189,7 +212,7 @@ internal static partial class LogReport
     }
 
     private static bool IsKnown(string text) =>
-        new[] { FailedPrefix, MeasuredPrefix, OkPrefix, AppPrefix, "RESULT: ", EndPrefix }
+        new[] { FailedPrefix, NotRunPrefix, MeasuredPrefix, OkPrefix, AppPrefix, "RESULT: ", EndPrefix }
             .Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal));
 
     private static void AppendLast(StringBuilder text, string title, List<string> entries, int count)

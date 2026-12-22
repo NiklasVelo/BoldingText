@@ -19,10 +19,10 @@ const string statusOff = "The overlay is off.";
 // Share of pixels in the text area. Emphasis changes several percent; a blinking cursor stays far below.
 const double clearChange = 0.005;
 
-var totalLimit = TimeSpan.FromMinutes(9);
+var totalLimit = TimeSpan.FromMinutes(12);
 var stepLimit = TimeSpan.FromSeconds(15);
 
-string[] partNames = ["test window", "settings", "messages", "notepad", "edge", "closing"];
+string[] partNames = ["test window", "settings", "messages", "text recognition", "notepad", "edge", "closing"];
 
 if (args is ["--annotate", var folder])
 {
@@ -49,6 +49,7 @@ File.Delete(logPath); // Of an earlier run.
 var log = new Log(logPath);
 var work = Directory.CreateTempSubdirectory("BoldingText-start-test-").FullName;
 var failed = new List<string>();
+var notRun = new List<string>();
 
 // The app begins with a broken settings file and has to use the default values.
 var settingsPath = Path.Combine(
@@ -104,6 +105,21 @@ try
         app.RecordFailure);
     Part("settings", () => TestSettings(app), app.RecordFailure);
     Part("messages", () => TestMessages(app), app.RecordFailure);
+    Part(
+        "text recognition",
+        () =>
+        {
+            try
+            {
+                new RecognitionTest(app, output, log).Run();
+            }
+            finally
+            {
+                app.LiftRegion();
+                app.SetEffect(false);
+            }
+        },
+        app.RecordFailure);
     TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), log), TestNotepad);
     TestProgram(app, "edge", () => TargetProgram.StartEdge(TestPage.WriteWebPage(work), Path.Combine(work, "profile"), log), TestEdge);
     Part("closing", () =>
@@ -128,7 +144,9 @@ finally
     TryDelete(work);
 }
 
-log.Write(LogReport.End(failed.Count == 0 ? LogReport.Passed : LogReport.Failed + " in " + string.Join(", ", failed)));
+log.Write(LogReport.End(failed.Count == 0
+    ? LogReport.Passed + (notRun.Count == 0 ? string.Empty : ", but not run: " + string.Join(", ", notRun))
+    : LogReport.Failed + " in " + string.Join(", ", failed)));
 return failed.Count == 0 ? 0 : 1;
 
 void Part(string name, Action test, Action? recordFailure = null)
@@ -144,6 +162,13 @@ void Part(string name, Action test, Action? recordFailure = null)
             result = LogReport.Failed;
             recordFailure?.Invoke();
         }
+    }
+    catch (StartTestException e) when (e.Message.StartsWith(LogReport.NotRun, StringComparison.Ordinal) && !failed.Contains(name))
+    {
+        // This computer lacks something the app can do without. Neither passed nor failed.
+        notRun.Add(name);
+        result = LogReport.NotRun;
+        log.Write(e.Message);
     }
 #pragma warning disable CA1031 // The other parts should still run.
     catch (Exception e)
@@ -300,6 +325,7 @@ void TestMessages(AppDriver app)
 {
     ExpectMessage(app, "password", "Only a password field was found here.", () => new PasswordBox { Password = TestPage.Secret });
     ExpectMessage(app, "no-text", "No readable text found in this window.", () => new Button { Content = "A window without text" });
+    ExpectMessage(app, "silent", "This window does not say what it shows", () => new SilentText());
 }
 
 void ExpectMessage(AppDriver app, string name, string message, Func<System.Windows.UIElement> createContent)
