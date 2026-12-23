@@ -35,7 +35,7 @@ public sealed class WordMemory
     private static readonly TimeSpan EmptyTime = TimeSpan.FromMilliseconds(100);
 
     private readonly Dictionary<WordDrawing, TimeSpan> _emptySince = new(ReferenceEqualityComparer.Instance);
-    private List<(ShownWord Word, TimeSpan Since)> _lost = [];
+    private readonly List<LostWord> _lost = [];
 
     /// <summary>Follows the words into a new picture, see <see cref="WordFollower.Follow"/>.</summary>
     /// <param name="words">The words shown, at their last places.</param>
@@ -59,18 +59,22 @@ public sealed class WordMemory
         var result = follow.Words;
         IReadOnlyList<PixelRect> gone = [];
         _lost.RemoveAll(entry => time - entry.Since > KeepTime);
-        var earlier = _lost;
+        List<LostWord> earlier = [.. _lost];
         if (follow.HasChanged)
         {
             var found = new HashSet<WordDrawing>(result.Select(word => word.Drawing), ReferenceEqualityComparer.Instance);
             var missing = words.Where(word => !found.Contains(word.Drawing)).ToList();
+            var (x, y) = (0, 0);
             if (follow.Moved > 0)
             {
                 _emptySince.Clear();
-                var (x, y) = FindMainMove(words, result);
-                earlier = earlier.ConvertAll(entry => (Move(entry.Word, x, y), entry.Since));
+                (x, y) = FindMainMove(words, result);
+                foreach (var entry in earlier)
+                {
+                    (entry.X, entry.Y) = (entry.X + x, entry.Y + y);
+                }
+
                 gone = [.. missing.Select(word => word.Area)];
-                missing = missing.ConvertAll(word => Move(word, x, y));
             }
             else
             {
@@ -80,7 +84,7 @@ public sealed class WordMemory
                 gone = [.. missing.Select(word => word.Area)];
             }
 
-            _lost = [.. earlier, .. missing.Select(word => (word, time))];
+            _lost.AddRange(missing.Select(word => new LostWord(word, time) { X = x, Y = y }));
         }
         else
         {
@@ -88,7 +92,8 @@ public sealed class WordMemory
         }
 
         var isNew = before is null || !now.IsSameIn(before, PixelArea.Around(now.Bounds, now));
-        var back = isNew && earlier.Count > 0 ? FindAgain(earlier, result, now, covered, time) : [];
+        var moves = follow.Moved > 0 ? FindMoves(words, result) : [];
+        var back = isNew && _lost.Count > 0 ? FindAgain(earlier, moves, result, now, covered, time) : [];
         if (back.Count > 0)
         {
             result = [.. result, .. back];
@@ -105,7 +110,7 @@ public sealed class WordMemory
     }
 
     /// <summary>Remembers words that were read but could not be found in the present picture.</summary>
-    public void Add(IEnumerable<ShownWord> words, TimeSpan time) => _lost.AddRange(words.Select(word => (word, time)));
+    public void Add(IEnumerable<ShownWord> words, TimeSpan time) => _lost.AddRange(words.Select(word => new LostWord(word, time)));
 
     /// <summary>Forgets everything, as after a change of the settings: the old emphasis must not come back.</summary>
     public void Clear()
@@ -116,7 +121,11 @@ public sealed class WordMemory
 
     private static ShownWord Move(ShownWord word, int x, int y) => word with { X = word.X + x, Y = word.Y + y };
 
-    private static (int X, int Y) FindMainMove(IReadOnlyList<ShownWord> before, IReadOnlyList<ShownWord> after)
+    private static (int X, int Y) FindMainMove(IReadOnlyList<ShownWord> before, IReadOnlyList<ShownWord> after) =>
+        FindMoves(before, after)[0];
+
+    /// <summary>How far words have moved, first what most of them did.</summary>
+    private static List<(int X, int Y)> FindMoves(IEnumerable<ShownWord> before, IEnumerable<ShownWord> after)
     {
         var places = new Dictionary<WordDrawing, ShownWord>(ReferenceEqualityComparer.Instance);
         foreach (var word in before)
@@ -124,11 +133,15 @@ public sealed class WordMemory
             places[word.Drawing] = word;
         }
 
-        return after
-            .Select(word => (X: word.X - places[word.Drawing].X, Y: word.Y - places[word.Drawing].Y))
-            .Where(move => move != (0, 0))
-            .GroupBy(move => move)
-            .MaxBy(group => group.Count())!.Key;
+        return
+        [
+            .. after
+                .Select(word => (X: word.X - places[word.Drawing].X, Y: word.Y - places[word.Drawing].Y))
+                .Where(move => move != (0, 0))
+                .GroupBy(move => move)
+                .OrderByDescending(group => group.Count())
+                .Select(group => group.Key),
+        ];
     }
 
     private HashSet<ShownWord> KeepOnEmptyPlaces(List<ShownWord> missing, ScreenImage now, TimeSpan time)
@@ -149,8 +162,15 @@ public sealed class WordMemory
         return kept;
     }
 
-    private static List<ShownWord> FindAgain(
-        List<(ShownWord Word, TimeSpan Since)> lost,
+    /// <param name="earlier">Words that were lost before this picture.</param>
+    /// <param name="moves">How the words that are shown have moved in this picture.</param>
+    /// <param name="shown">Words that have been found already.</param>
+    /// <param name="now">The new picture.</param>
+    /// <param name="covered">What other windows cover.</param>
+    /// <param name="time">When it was taken.</param>
+    private List<ShownWord> FindAgain(
+        List<LostWord> earlier,
+        List<(int X, int Y)> moves,
         IReadOnlyList<ShownWord> shown,
         ScreenImage now,
         IReadOnlyList<PixelRect> covered,
@@ -160,13 +180,15 @@ public sealed class WordMemory
         var isExact = shown.Any(word => word.IsExact);
         var recent = new List<ShownWord>();
         var standing = new List<ShownWord>();
-        foreach (var (word, since) in lost.Where(entry => entry.Word.IsExact || !isExact))
+        foreach (var entry in earlier.Where(entry => entry.Word.IsExact || !isExact))
         {
-            if (time - since <= SearchTime)
+            if (time - entry.Since <= SearchTime)
             {
-                recent.Add(word);
+                // From where it was, whatever others have done since: a few words can seem to have moved to another line with
+                // the same text, and that must not lead the search for all the rest astray.
+                recent.Add(entry.Word);
             }
-            else if (word.Print.CouldMatch(now, word.X, word.Y) && word.Print.Matches(now, word.X, word.Y))
+            else if (Move(entry.Word, entry.X, entry.Y) is var word && Stands(word))
             {
                 standing.Add(word);
             }
@@ -174,8 +196,20 @@ public sealed class WordMemory
 
         if (recent.Count > 0)
         {
-            standing.InsertRange(0, WordFollower.Follow(recent, now, []).Words);
+            var found = WordFollower.Follow(recent, now, []).Words;
+            standing.InsertRange(0, found);
+            moves = [.. moves, .. FindMoves(recent, found)];
         }
+
+        // A single word does not show a way of its own, but it may have gone with the others. This is also for those that were
+        // lost just now.
+        var drawings = new HashSet<WordDrawing>(standing.Select(word => word.Drawing), ReferenceEqualityComparer.Instance);
+        standing.AddRange(
+            from entry in _lost
+            where time - entry.Since <= SearchTime && (entry.Word.IsExact || !isExact) && !drawings.Contains(entry.Word.Drawing)
+            let word = moves.Select(move => Move(entry.Word, move.X, move.Y)).FirstOrDefault(Stands)
+            where word is not null
+            select word);
 
         if (standing.Count == 0)
         {
@@ -194,5 +228,21 @@ public sealed class WordMemory
         }
 
         return back;
+
+        bool Stands(ShownWord word) => word.Print.CouldMatch(now, word.X, word.Y) && word.Print.Matches(now, word.X, word.Y);
+    }
+
+    /// <summary>A word that is gone, at the place where it was last seen.</summary>
+    private sealed class LostWord(ShownWord word, TimeSpan since)
+    {
+        public ShownWord Word => word;
+
+        public TimeSpan Since => since;
+
+        /// <summary>How far the text around it has moved to the right since then.</summary>
+        public int X { get; set; }
+
+        /// <summary>How far the text around it has moved down since then.</summary>
+        public int Y { get; set; }
     }
 }

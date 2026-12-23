@@ -9,6 +9,8 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
     /// </summary>
     public const double OldText = 0.001;
 
+    public const string Unknown = "unknown";
+
     /// <summary>Smaller differences in a colour channel do not count, such as rounding while drawing.</summary>
     private const int Tolerance = 40;
 
@@ -19,7 +21,7 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
     public int Top { get; init; }
 
     /// <summary>When and under which circumstances it was taken, for finding problems.</summary>
-    public string Circumstances { get; init; } = "unknown";
+    public string Circumstances { get; init; } = Unknown;
 
     /// <summary>
     /// Names the expected colours that are missing. A window can be open long before its content is drawn, and an empty
@@ -163,6 +165,49 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         return (double)other / (Width * Height);
     }
 
+    /// <summary>
+    /// How many rows the text has moved up since an earlier picture of the same place. Whatever is further down than that
+    /// has come into view only now.
+    /// </summary>
+    /// <returns>Null if nothing of the earlier picture is left.</returns>
+    public int? FindScrolling(Picture before)
+    {
+        if (Width != before.Width || Height != before.Height)
+        {
+            throw new ArgumentException("The pictures differ in size.", nameof(before));
+        }
+
+        // Less than two lines say too little: a page can have the same line twice.
+        const int minimumRows = 40;
+        var background = MainColor();
+        var empty = new Picture(1, 1, [(byte)background, (byte)(background >> 8), (byte)(background >> 16), 0]);
+        var (best, distance) = (0L, (int?)null);
+        for (var rows = 1; rows <= Height - minimumRows; rows++)
+        {
+            var (same, different) = (0L, 0L);
+            for (var i = 0; i < (Height - rows) * Width * 4; i += 4)
+            {
+                var j = i + (rows * Width * 4);
+                if (Differs(Pixels, i, before.Pixels, j))
+                {
+                    different++;
+                }
+                else if (Differs(Pixels, i, empty.Pixels, 0))
+                {
+                    same++;
+                }
+            }
+
+            // Lines cut off in one of the pictures have no emphasis there, so a little may be different.
+            if (same > 9 * different && same - different > best)
+            {
+                (best, distance) = (same - different, rows);
+            }
+        }
+
+        return distance;
+    }
+
     /// <summary>The colour of most pixels, as 0xRRGGBB.</summary>
     public int MainColor()
     {
@@ -214,10 +259,12 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
                 + $"{inText} in the text area {left},{top} to {right},{bottom}; {atEdge} within {edge} pixels of the edge";
     }
 
-    private bool DiffersAt(Picture other, int i) =>
-        Math.Abs(Pixels[i] - other.Pixels[i]) > Tolerance
-        || Math.Abs(Pixels[i + 1] - other.Pixels[i + 1]) > Tolerance
-        || Math.Abs(Pixels[i + 2] - other.Pixels[i + 2]) > Tolerance;
+    private bool DiffersAt(Picture other, int i) => Differs(Pixels, i, other.Pixels, i);
+
+    private static bool Differs(byte[] first, int i, byte[] second, int j) =>
+        Math.Abs(first[i] - second[j]) > Tolerance
+        || Math.Abs(first[i + 1] - second[j + 1]) > Tolerance
+        || Math.Abs(first[i + 2] - second[j + 2]) > Tolerance;
 }
 
 /// <summary>A colour that has to be in a picture before it can be used.</summary>

@@ -70,6 +70,33 @@ public class PictureTests
         Assert.Throws<ArgumentException>(() => picture.CropScreen(200, 300, 300, 360));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(24)]
+    [InlineData(130)]
+    public void Measures_how_far_text_was_scrolled(int distance)
+    {
+        // Each line has a pattern of its own. A line cut off at the edge has less ink, as without emphasis.
+        var after = Text(distance);
+        Assert.Equal(distance, after.FindScrolling(Text(0)));
+        Assert.Null(Text(1000).FindScrolling(Text(0)));
+
+        static Picture Text(int scrolled)
+        {
+            var picture = Filled(200, 200, 255);
+            for (var i = 0; i < 200 * 200; i++)
+            {
+                var (x, y) = (i % 200, (i / 200) + scrolled);
+                if (y % 20 < 10 && unchecked((uint)((y / 20 * 1000) + (x / 4) + 1) * 2654435761) >> 30 == 0)
+                {
+                    (picture.Pixels[i * 4], picture.Pixels[(i * 4) + 1], picture.Pixels[(i * 4) + 2]) = (0, 0, 0);
+                }
+            }
+
+            return picture;
+        }
+    }
+
     [Fact]
     public void An_empty_window_is_not_taken_for_the_content()
     {
