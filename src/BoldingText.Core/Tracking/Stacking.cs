@@ -10,7 +10,25 @@ namespace BoldingText.Core.Tracking;
 /// Whether it only lies above others without hiding them: an overlay of this app above whichever window, or one of another
 /// program that lets clicks through.
 /// </param>
-public readonly record struct StackedWindow(nint Handle, bool IsVisible, PixelRect Bounds, bool IsOverlay = false);
+/// <param name="IsTopmost">Whether it belongs to the group of windows that always stay above all others.</param>
+public readonly record struct StackedWindow(
+    nint Handle, bool IsVisible, PixelRect Bounds, bool IsOverlay = false, bool IsTopmost = false);
+
+/// <summary>Why the overlay has to be put in another place among the windows.</summary>
+public enum OrderFault
+{
+    /// <summary>It is where it belongs.</summary>
+    None,
+
+    /// <summary>Its window has come above it. Its emphasis cannot be seen.</summary>
+    BelowTarget,
+
+    /// <summary>Another window lies between the two. The emphasis could be seen on that one.</summary>
+    WindowBetween,
+
+    /// <summary>All is right now, but the next click on its window would bring that above the overlay.</summary>
+    CouldSink,
+}
 
 /// <summary>
 /// Keeps the overlay in place among the windows. It must not belong to the other program's window (Windows would then
@@ -38,6 +56,34 @@ public static class Stacking
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Whether the overlay should belong to the windows that always stay on top. Windows brings a window to the front of its
+    /// group with every click on it, so an overlay in the same group is below it until somebody notices. In the group above,
+    /// that cannot happen. Only for the first window below that group: the overlay must never lie above another window.
+    /// </summary>
+    /// <param name="target">The window with the text.</param>
+    /// <param name="aboveTarget">The windows above it.</param>
+    /// <param name="overlay">The overlay.</param>
+    public static bool BelongsOnTop(StackedWindow target, IEnumerable<StackedWindow> aboveTarget, nint overlay)
+    {
+        ArgumentNullException.ThrowIfNull(aboveTarget);
+        return !target.IsTopmost
+            && aboveTarget.All(window => !window.IsVisible || window.Handle == overlay || window.IsTopmost);
+    }
+
+    /// <summary>What is wrong with the place of the overlay among the windows.</summary>
+    /// <param name="aboveTarget">The windows above the target, starting directly above it.</param>
+    /// <param name="overlay">The overlay.</param>
+    /// <param name="belongsOnTop">See <see cref="BelongsOnTop"/>; false if Windows does not let it.</param>
+    public static OrderFault FindFault(IReadOnlyList<StackedWindow> aboveTarget, nint overlay, bool belongsOnTop)
+    {
+        ArgumentNullException.ThrowIfNull(aboveTarget);
+        return !aboveTarget.Any(window => window.Handle == overlay) ? OrderFault.BelowTarget
+            : !IsInPlace(aboveTarget, overlay) ? OrderFault.WindowBetween
+            : belongsOnTop && !aboveTarget.First(window => window.Handle == overlay).IsTopmost ? OrderFault.CouldSink
+            : OrderFault.None;
     }
 
     /// <summary>

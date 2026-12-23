@@ -65,6 +65,23 @@ internal sealed class AppDriver : IDisposable
         string Get(string name) => facts.GetValueOrDefault(name, "unknown");
     }
 
+    /// <summary>
+    /// When and why the app has put the overlay of the window in front in order since a moment, in milliseconds after it.
+    /// </summary>
+    /// <param name="since">From <see cref="Stopwatch.GetTimestamp"/>. This clock is the same for all programs.</param>
+    public string DescribePlacements(long since)
+    {
+        var start = since * 1000.0 / Stopwatch.Frequency;
+        var placements = GetDetail("overlay placed").Split(", ")
+            .Select(entry => entry.Split(' '))
+            .Where(parts => parts.Length == 2 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out _))
+            .Select(parts => (Time: double.Parse(parts[0], CultureInfo.InvariantCulture) - start, Reason: parts[1]))
+            .Where(placement => placement.Time >= 0)
+            .Select(placement => FormattableString.Invariant($"{placement.Reason} at {placement.Time:0} ms"))
+            .ToList();
+        return placements.Count == 0 ? "never" : string.Join(", ", placements);
+    }
+
     /// <summary>Opens the sample text from the settings.</summary>
     public nint OpenSample()
     {
@@ -181,15 +198,30 @@ internal sealed class AppDriver : IDisposable
     /// <param name="area">Asked for each picture.</param>
     /// <param name="duration">How long.</param>
     /// <param name="act">Done between the pictures, with the time since the beginning.</param>
-    public List<(TimeSpan Time, Picture Picture)> Film(Func<NativeRect> area, TimeSpan duration, Action<TimeSpan>? act = null)
+    /// <param name="observe">
+    /// Asked directly before and after each picture; becomes its <see cref="Picture.Circumstances"/>.
+    /// </param>
+    public List<(TimeSpan Time, Picture Picture)> Film(
+        Func<NativeRect> area, TimeSpan duration, Action<TimeSpan>? act = null, Func<string>? observe = null)
     {
         var frames = new List<(TimeSpan, Picture)>();
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < duration)
         {
             act?.Invoke(clock.Elapsed);
+            var (begin, before) = (clock.Elapsed, observe?.Invoke());
             var picture = Capture(area());
-            frames.Add((clock.Elapsed, picture));
+            var end = clock.Elapsed;
+            if (observe is not null)
+            {
+                picture = picture with
+                {
+                    Circumstances = FormattableString.Invariant(
+                        $"overlay {before} at {begin.TotalMilliseconds:0} ms, {observe()} at {clock.Elapsed.TotalMilliseconds:0} ms"),
+                };
+            }
+
+            frames.Add((end, picture));
         }
 
         return frames;

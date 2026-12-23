@@ -713,9 +713,12 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var area = findUnchanged();
         SetPointer();
         LogActivity("before something changed elsewhere");
-        var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4), change)
+        var overlay = app.FindOverlay(_window);
+        var start = Stopwatch.GetTimestamp();
+        var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4), change, () => DescribePlace(overlay))
             .ConvertAll(frame => (frame.Time, Part(frame.Picture, area)));
         LogActivity("after something changed elsewhere");
+        LogPlacements("while something changed elsewhere", start);
         var with = Part(TakePicture("elsewhere-with"), area);
         SwitchOff();
         var without = Part(TakePicture("elsewhere-without"), area);
@@ -723,9 +726,21 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         Flicker.Check("while something changed elsewhere", frames, with, without, TimeSpan.Zero, log, outputFolder, name);
     }
 
+    /// <summary>Where the overlay lies among the windows now: tells a real gap from a fault of the pictures.</summary>
+    private string DescribePlace(nint overlay) => GetVisibleWindowsAbove(_window).IndexOf(overlay) switch
+    {
+        < 0 => "BELOW its window",
+        0 => "in place",
+        var between => $"above {between} other windows",
+    };
+
+    private void LogPlacements(string when, long since) =>
+        log.Write($"Measured: {when}, the app put the overlay in order: {app.DescribePlacements(since)}.");
+
     /// <summary>
     /// Scrolls a little and films it. As soon as lines that could be seen before stand in their new place, their emphasis has
-    /// to be there, too. At the end, emphasised and original text have to lie on each other again.
+    /// to be there, too. Lines that have only now come into view first have to be read; how long that takes is measured on its
+    /// own. At the end, emphasised and original text have to lie on each other again.
     /// </summary>
     private void CheckScroll()
     {
@@ -733,18 +748,15 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var limit = TimeSpan.FromMilliseconds(500);
         var bounds = GetBounds(_window);
         var before = TakePicture("8-before-scrolling");
-
-        // Lines in the middle were visible further down before.
-        var middle = new NativeRect(
-            bounds.Left + 40,
-            bounds.Top + ((bounds.Bottom - bounds.Top) * 35 / 100),
-            bounds.Right - 60,
-            bounds.Top + ((bounds.Bottom - bounds.Top) * 55 / 100));
+        var content = target.GetContentBounds();
+        var (overlay, scrolledBefore) = (app.FindOverlay(_window), target.DescribeScrolling());
         var movedBefore = app.GetNumber("words moved");
         LogActivity("before scrolling");
+        var start = Stopwatch.GetTimestamp();
         ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 2);
-        var frames = app.Film(() => middle, TimeSpan.FromSeconds(3));
+        var frames = app.Film(() => content, TimeSpan.FromSeconds(3), observe: () => DescribePlace(overlay));
         LogActivity("after scrolling");
+        LogPlacements("while scrolling", start);
         var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange,
             _ => "expected another picture than before scrolling");
         CheckOverlay();
@@ -762,7 +774,31 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
                 $"After scrolling, the text with overlay is not bolder than without. Actual: {DescribeInk(Part(with, area), Part(without, area))}.");
         }
 
-        Flicker.Check("after scrolling", frames, Part(with, middle), Part(without, middle), limit, log, outputFolder, name);
+        // How far the text has moved differs between programs and their settings, so it is measured. A line cut off at the
+        // lower edge before had no emphasis that could have moved along.
+        const int line = 30;
+        var rows = Part(with, content).FindScrolling(Part(before, content));
+        var kept = content with { Bottom = content.Bottom - (rows ?? 0) - line };
+        log.Write($"Measured: scrolling moved the text by {rows?.ToString(CultureInfo.InvariantCulture) ?? "an unknown number of"} pixels in an area of {content.Bottom - content.Top}; "
+            + $"{scrolledBefore} before, {target.DescribeScrolling()} after.");
+        if (rows is null || kept.Bottom - kept.Top < line)
+        {
+            throw new StartTestException("After scrolling, no line is left that could be seen before, so nothing can be said about its emphasis.");
+        }
+
+        var added = content with { Top = content.Bottom - rows.Value };
+        Check("after scrolling, in lines that have come into view", added, null);
+        Check("after scrolling, in lines that could be seen before", kept, limit);
+
+        void Check(string when, NativeRect part, TimeSpan? allowed) => Flicker.Check(
+            when,
+            frames.ConvertAll(frame => (frame.Time, Part(frame.Picture, part))),
+            Part(with, part),
+            Part(without, part),
+            allowed,
+            log,
+            outputFolder,
+            name);
     }
 
     public static NativeRect ToRect(AutomationElement? element, string what)

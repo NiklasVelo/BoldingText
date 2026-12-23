@@ -152,6 +152,27 @@ internal sealed class EffectController : IDisposable
     {
         _nextChoice = TimeSpan.Zero;
         _hasNews = true;
+        KeepOrder();
+    }
+
+    /// <summary>
+    /// Another window has just come above others. Until the overlays are put in order, one could be seen on a window that is
+    /// not its own, so this does not wait for the next tick.
+    /// </summary>
+    private void KeepOrder()
+    {
+        if (!IsEnabled || _overlays.Count == 0)
+        {
+            return;
+        }
+
+        var windows = NativeMethods.GetWindows();
+
+        // Moving a window can lead to the next event.
+        foreach (var (overlay, _) in _overlays.Values.ToList())
+        {
+            overlay.KeepOrder(windows);
+        }
     }
 
     private void Tick()
@@ -225,6 +246,7 @@ internal sealed class EffectController : IDisposable
                 }
 
                 overlay.Changed += (_, _) => _hasNews = true;
+                overlay.OrderChanged += (_, _) => KeepOrder();
                 _overlays[window] = (overlay, now);
             }
         }

@@ -10,7 +10,7 @@ The first version, an early prototype.
 - One shortcut, Ctrl+Shift+F9, switches it on and off for the whole computer. New windows follow by themselves; windows
   without text stay as they are, without a message.
 - Does not blink: the emphasis of a word stays as long as the word does, moves along when scrolling, and goes only where the
-  text has changed. When scrolling back, it is there at once.
+  text has changed. When scrolling back, it is there at once. Clicks into the window do not hide it either.
 - Recognises the text in windows that do not share it, such as games, by itself and in the whole window. This uses the text
   recognition of Windows on the computer itself and needs a Windows language pack with it.
 - Emphasises the visible part of lines that another window partly covers.

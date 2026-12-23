@@ -70,8 +70,9 @@ A single picture can be misleading: a program is just painting its window anew, 
 - Many programs clear a part of their window before they paint it. Words whose place is completely empty stay for another
   0.1 s. If there is other text, they go at once.
 - Words that are gone are remembered for 20 s, up to 1500 per window. If one of them stands in its place again, it gets its
-  emphasis back at once, without reading. During the first second, it is also looked for elsewhere. Remembered words move
-  along when the rest is scrolled, so this works for scrolling back, too.
+  emphasis back at once, without reading. During the first second, it is also looked for elsewhere, always from the place
+  where it was last seen: a few words can fit another line with the same text, and that must not lead the search for the
+  others astray. After that, remembered words move along when the rest is scrolled, so this works for scrolling back, too.
 
 **Reading** asks the program or recognises text, which takes a tenth of a second up to a few seconds. It never hides
 anything. When it is done, the new words are compared with the present picture and added (`WordFollower.Merge`). Whatever is
@@ -128,7 +129,11 @@ over; see [text-recognition.md](text-recognition.md).
 
 - **Order.** The overlay has no owner. If it belonged to a window of another program, Windows would join the input of
   both, and one hanging program would block the other. Instead, `Stacking` checks with every tick that no visible window
-  lies between the target and the overlay, and `PlaceAbove` corrects it.
+  lies between the target and the overlay, and `PlaceAbove` corrects it. With every click on a window, Windows may bring it
+  above all others of its group, also above its overlay. So the overlay of the first usual window joins the group that always
+  stays on top, as the lowest one there (`PlaceOnTop`): then no click can bring the window above it. As soon as another
+  usual window lies above the target, the overlay goes back directly above its own window. This does not wait for the next
+  tick when another window comes to the front or the program shows one, such as a dialog.
 - **Moving.** The overlay always lies exactly on the window. Places of words count from its corner, so they move along at
   once and stay valid.
 - **Uncovered text.** Words below another window are neither compared nor changed. When that window goes away, they are
@@ -186,7 +191,8 @@ The parts, all of which run even if one fails:
   - **while something changes elsewhere** (ten letters typed into the first line, a number that counts on the page), a film
     must not show a single picture in which the emphasis of the other text is incomplete;
   - **after scrolling**, lines that could be seen before must not be without their emphasis for more than 0.5 s, with the
-    slower setting for screenshots;
+    slower setting for screenshots. How far the text has moved is measured in the pictures (`Picture.FindScrolling`). How
+    long the lines that have only now come into view wait for theirs is measured on its own, without a limit;
   - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1 s, and the
     overlay looks the same as after switching it off and on. Each pixel is judged for itself: new words may have their
     emphasis or not yet, but no more than 0.1 percent of the pixels may belong to neither;
@@ -199,7 +205,10 @@ The parts, all of which run even if one fails:
 
 A film takes its pictures as fast as that is possible, some ten a second. `Picture.MeasureEmphasis` tells for each how much
 of the expected emphasis is there. Pictures that show other text, such as a page on its way, are counted but not judged. How
-long the gaps were is in the log in any case.
+long the gaps were is in the log in any case. While something changes elsewhere and while scrolling, the log also tells where
+the overlay lay among the windows directly before and after each picture with a gap, and when and why the app put it in
+order. If it was in place all the time, the gap has another cause, such as a fault of the picture. The reasons are
+`BelowTarget` (its emphasis could not be seen), `WindowBetween`, and `CouldSink` (only a precaution).
 
 Lines cut off at the edge of the page are not counted: nobody can read them there, and they stay as they are on purpose.
 Within Notepad and Edge, a failed step does not keep the later ones from running, but the part has failed in any case.
@@ -226,6 +235,7 @@ status line, so the start test can read it without a test mode.
 
 - See the README for what keeps its original look.
 - Selection and cursor are hidden where they lie under a redrawn word; a change of the selection alone is not noticed.
+- When a window opens above another, words of the lower one can be seen on it for a moment, until the overlay is put in order.
 - While text moves smoothly, the emphasis follows a few hundredths of a second behind it.
 - New lines get their emphasis when scrolling pauses for a tenth of a second, plus the time for reading.
 - Words that change their size or smoothing while they move, as with zooming, lose their emphasis until they are read again.

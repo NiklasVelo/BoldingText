@@ -20,6 +20,23 @@ internal sealed class TargetProgram : IDisposable
 
     public nint Window { get; }
 
+    /// <summary>
+    /// The part of the window that shows the text, without scroll bars. Not asked before <see cref="LogTextFacts"/>.
+    /// </summary>
+    public NativeRect GetContentBounds()
+    {
+        const int scrollBar = 24;
+        var window = GetVisibleBounds(Window);
+        var text = PageTest.ToRect(_text, "text element");
+
+        // A program may tell the place of the whole text and not only of what is in view.
+        return new NativeRect(
+            Math.Max(text.Left, window.Left),
+            text.Top > window.Top ? text.Top : window.Top + 110,
+            Math.Min(text.Right, window.Right) - scrollBar,
+            Math.Min(text.Bottom, window.Bottom) - scrollBar);
+    }
+
     /// <summary>Processor time of the process that owns the window.</summary>
     public TimeSpan ProcessorTime
     {

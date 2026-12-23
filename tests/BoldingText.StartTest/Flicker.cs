@@ -16,7 +16,7 @@ internal static class Flicker
     /// <param name="frames">The film.</param>
     /// <param name="with">The same place at the end, emphasised.</param>
     /// <param name="without">The same place at the end, in its original look.</param>
-    /// <param name="limit">The longest gap allowed.</param>
+    /// <param name="limit">The longest gap allowed; null if it is only measured.</param>
     /// <param name="log">For the measurements.</param>
     /// <param name="outputFolder">For the worst picture.</param>
     /// <param name="name">The part of the test.</param>
@@ -25,14 +25,14 @@ internal static class Flicker
         List<(TimeSpan Time, Picture Picture)> frames,
         Picture with,
         Picture without,
-        TimeSpan limit,
+        TimeSpan? limit,
         Log log,
         string outputFolder,
         string name)
     {
         var (judged, incomplete, lowest, worst) = (0, 0, 1.0, -1);
         var (gap, longest) = (TimeSpan.Zero, TimeSpan.Zero);
-        TimeSpan? begin = null;
+        TimeSpan? begin = null, first = null;
         var moments = new List<string>();
         for (var i = 0; i < frames.Count; i++)
         {
@@ -42,6 +42,7 @@ internal static class Flicker
             }
 
             judged++;
+            first ??= frames[i].Time;
             if (share < lowest)
             {
                 (lowest, worst) = (share, i);
@@ -50,7 +51,8 @@ internal static class Flicker
             if (share < Complete)
             {
                 incomplete++;
-                moments.Add(FormattableString.Invariant($"{share:P0} at {frames[i].Time.TotalMilliseconds:0} ms"));
+                moments.Add(FormattableString.Invariant($"{share:P0} at {frames[i].Time.TotalMilliseconds:0} ms")
+                    + (frames[i].Picture.Circumstances == Picture.Unknown ? string.Empty : $" ({frames[i].Picture.Circumstances})"));
                 begin ??= frames[i].Time;
 
                 // Until the next picture that is complete, as far as anybody knows.
@@ -64,10 +66,15 @@ internal static class Flicker
         }
 
         log.Write(FormattableString.Invariant(
-            $"Measured: {when}, the emphasis was incomplete in {incomplete} of {judged} pictures ({frames.Count} taken in {frames[^1].Time.TotalMilliseconds:0} ms), for at most {longest.TotalMilliseconds:0} ms at a time; lowest share {lowest:P0}."));
+            $"Measured: {when}, the emphasis was incomplete in {incomplete} of {judged} pictures ({frames.Count} taken in {frames[^1].Time.TotalMilliseconds:0} ms), for at most {longest.TotalMilliseconds:0} ms at a time; lowest share {lowest:P0}; the first picture with the text in its final place was taken after {(first ?? TimeSpan.Zero).TotalMilliseconds:0} ms."));
         if (moments.Count > 0)
         {
             log.Write($"Measured: {when}, incomplete: {string.Join(", ", moments.Take(12))}{(moments.Count > 12 ? ", ..." : string.Empty)}.");
+        }
+
+        if (limit is not { } allowed)
+        {
+            return;
         }
 
         if (judged < 3)
@@ -75,11 +82,11 @@ internal static class Flicker
             throw new StartTestException($"Only {judged} of {frames.Count} pictures could be judged {when}. Emphasised and original text: {PageTest.DescribeInk(with, without)}.");
         }
 
-        if (longest > limit)
+        if (longest > allowed)
         {
             AppDriver.Save(frames[worst].Picture, Path.Combine(outputFolder, $"{name}-gap.png"));
             throw new StartTestException(FormattableString.Invariant(
-                $"Expected: {when}, the emphasis is missing for at most {limit.TotalMilliseconds:0} ms at a time. Actual: {longest.TotalMilliseconds:0} ms."));
+                $"Expected: {when}, the emphasis is missing for at most {allowed.TotalMilliseconds:0} ms at a time. Actual: {longest.TotalMilliseconds:0} ms."));
         }
     }
 }

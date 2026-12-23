@@ -56,6 +56,7 @@ internal sealed class PageOverlay : IDisposable
     private readonly RecognitionService _recognition;
     private readonly AutomationWorker _worker = new();
     private readonly WindowLocationWatcher _watcher;
+    private readonly ShownWindowWatcher _shownWatcher;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _closing = new();
     private readonly uint _process;
@@ -99,7 +100,11 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>The part of the window whose changes matter; empty for all of it.</summary>
     private PixelRect _readable;
 
+    /// <summary>Whether Windows lets the overlay stay above all usual windows.</summary>
+    private bool _canStayOnTop = true;
+
     // For the report.
+    private readonly Queue<string> _placements = [];
     private volatile string? _chosen;
     private volatile RequestTimes _times = new();
     private LayoutReport? _report;
@@ -139,12 +144,16 @@ internal sealed class PageOverlay : IDisposable
         });
         NativeMethods.PlaceAbove(_overlay.Handle, window);
         _watcher = new WindowLocationWatcher(window, FollowBounds);
+        _shownWatcher = new ShownWindowWatcher(_process, () => OrderChanged?.Invoke(this, EventArgs.Empty));
         FollowBounds();
         _nextLook = TimeSpan.Zero;
     }
 
     /// <summary>What <see cref="Shown"/>, <see cref="Total"/> or the report say has changed.</summary>
     public event EventHandler? Changed;
+
+    /// <summary>The program has shown a window, which may lie between its main window and the overlay.</summary>
+    public event EventHandler? OrderChanged;
 
     public nint Window { get; }
 
@@ -190,6 +199,7 @@ internal sealed class PageOverlay : IDisposable
             $"words gone: {_counts.Gone}",
             $"words back: {_counts.Back}",
             $"overlay put back in place: {_counts.Raised}",
+            "overlay placed: " + (_placements.Count == 0 ? "never" : string.Join(", ", _placements)),
             "element: " + (_chosen ?? "none"),
             "text recognition: " + (!_recognizes ? "not used" : _recognition.IsAvailable == false ? "no language pack" : "used"),
             "covering windows: " + (_covered.Count == 0 ? "none" : string.Join(" + ", _covered)),
@@ -234,7 +244,8 @@ internal sealed class PageOverlay : IDisposable
         }
 
         _isFront = isFront;
-        if (!windows.Any(window => window.Handle == Window))
+        var target = windows.FirstOrDefault(window => window.Handle == Window);
+        if (target.Handle != Window)
         {
             // Minimised or on another desktop. The words are kept: most often they are still right afterwards.
             if (_overlay.IsVisible)
@@ -248,11 +259,7 @@ internal sealed class PageOverlay : IDisposable
 
         FollowBounds();
         var above = Stacking.Above(windows, Window);
-        if (_overlay.IsVisible && !Stacking.IsInPlace(above, _overlay.Handle))
-        {
-            _counts.Raised++;
-            NativeMethods.PlaceAbove(_overlay.Handle, Window);
-        }
+        KeepOrder(target, above);
 
         if (_bounds is not { } bounds)
         {
@@ -287,6 +294,7 @@ internal sealed class PageOverlay : IDisposable
         _disposed = true;
         _closing.Cancel();
         _watcher.Dispose();
+        _shownWatcher.Dispose();
         _overlay.Close();
         _worker.Dispose();
     }
@@ -294,6 +302,52 @@ internal sealed class PageOverlay : IDisposable
     private static TimeSpan Min(TimeSpan first, TimeSpan second) => first < second ? first : second;
 
     private static TimeSpan Max(TimeSpan first, TimeSpan second) => first > second ? first : second;
+
+    /// <summary>
+    /// Puts the overlay back above its window if it is not there. Can be called at any time, with the windows of this moment.
+    /// </summary>
+    public void KeepOrder(IReadOnlyList<StackedWindow> windows)
+    {
+        var target = windows.FirstOrDefault(window => window.Handle == Window);
+        if (!_disposed && target.Handle == Window)
+        {
+            KeepOrder(target, Stacking.Above(windows, Window));
+        }
+    }
+
+    private void KeepOrder(StackedWindow target, IReadOnlyList<StackedWindow> above)
+    {
+        if (!_overlay.IsVisible)
+        {
+            return;
+        }
+
+        var onTop = _canStayOnTop && Stacking.BelongsOnTop(target, above, _overlay.Handle);
+        var fault = Stacking.FindFault(above, _overlay.Handle, onTop);
+        if (fault == OrderFault.None)
+        {
+            return;
+        }
+
+        if (!onTop || !NativeMethods.PlaceOnTop(_overlay.Handle, Window))
+        {
+            _canStayOnTop &= !onTop;
+            NativeMethods.PlaceAbove(_overlay.Handle, Window);
+        }
+
+        // Only the first two could be seen.
+        _counts.Raised += fault == OrderFault.CouldSink ? 0 : 1;
+
+        // The clock of the computer, so that another program can compare it with its own times.
+        _placements.Enqueue(FormattableString.Invariant(
+            $"{Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency:0} {fault}"));
+        while (_placements.Count > 8)
+        {
+            _placements.Dequeue();
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>The overlay always lies exactly on the window, so its words move along at once.</summary>
     private void FollowBounds()
@@ -340,7 +394,7 @@ internal sealed class PageOverlay : IDisposable
             {
                 // Only now it is certain that the words are still right.
                 _overlay.Reappear();
-                NativeMethods.PlaceAbove(_overlay.Handle, Window);
+                KeepOrder(NativeMethods.GetWindows());
             }
 
             _counts = _counts with

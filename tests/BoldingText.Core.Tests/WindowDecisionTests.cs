@@ -54,6 +54,39 @@ public class StackingTests
     }
 
     [Fact]
+    public void Above_the_first_usual_window_the_overlay_belongs_on_top()
+    {
+        var target = Window(5);
+        var taskbar = Window(1) with { IsTopmost = true };
+        Assert.True(Stacking.BelongsOnTop(target, [], Overlay));
+        Assert.True(Stacking.BelongsOnTop(target, [Window(Overlay), taskbar], Overlay));
+        Assert.True(Stacking.BelongsOnTop(target, [Window(2, visible: false), taskbar], Overlay));
+
+        // It must not lie above other windows, wherever they are. A window that stays on top itself has nothing above it.
+        Assert.False(Stacking.BelongsOnTop(target, [Window(Overlay), Window(2), taskbar], Overlay));
+        Assert.False(Stacking.BelongsOnTop(target with { IsTopmost = true }, [], Overlay));
+    }
+
+    [Fact]
+    public void Names_what_is_wrong_with_the_place_of_the_overlay()
+    {
+        var onTop = Window(Overlay) with { IsTopmost = true };
+        var taskbar = Window(1) with { IsTopmost = true };
+
+        // After a click on the window, which was above its overlay in the same group.
+        Assert.Equal(OrderFault.BelowTarget, Stacking.FindFault([taskbar], Overlay, belongsOnTop: true));
+        Assert.Equal(OrderFault.CouldSink, Stacking.FindFault([Window(Overlay), taskbar], Overlay, belongsOnTop: true));
+
+        // Then there is nothing to do any more, and neither if Windows does not let the overlay go there.
+        Assert.Equal(OrderFault.None, Stacking.FindFault([onTop, taskbar], Overlay, belongsOnTop: true));
+        Assert.Equal(OrderFault.None, Stacking.FindFault([Window(Overlay), taskbar], Overlay, belongsOnTop: false));
+
+        // Another window has come to the front.
+        Assert.Equal(OrderFault.WindowBetween, Stacking.FindFault([Window(2), onTop, taskbar], Overlay, belongsOnTop: false));
+        Assert.Equal(OrderFault.None, Stacking.FindFault([Window(Overlay), Window(2), taskbar], Overlay, belongsOnTop: false));
+    }
+
+    [Fact]
     public void Covered_areas_come_from_visible_windows_other_than_the_overlay()
     {
         var page = new PixelRect(0, 0, 100, 100);

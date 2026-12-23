@@ -16,6 +16,7 @@ internal static class NativeMethods
     public const int MaNoActivate = 3;
 
     public const uint EventSystemForeground = 0x0003;
+    public const uint EventObjectShow = 0x8002;
     public const uint EventObjectLocationChange = 0x800B;
 
     private const int GwlExStyle = -20;
@@ -93,6 +94,36 @@ internal static class NativeMethods
         }
     }
 
+    /// <summary>
+    /// Puts a window below all others that always stay on top, but above everything else. No click on another window can
+    /// bring that above it. Does not become active.
+    /// </summary>
+    /// <param name="window">A window of this app.</param>
+    /// <param name="target">The first window that does not stay on top.</param>
+    /// <returns>False if Windows has not done so.</returns>
+    public static bool PlaceOnTop(nint window, nint target)
+    {
+        const uint flags = SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder;
+        if (!IsTopmost(window))
+        {
+            SetWindowPos(window, HwndTopmost, 0, 0, 0, 0, flags);
+        }
+
+        // Hidden windows can lie directly above the target. Below one of them, it would leave the group again.
+        var above = GetWindow(target, GwHwndPrevious);
+        for (var i = 0; above != 0 && !IsTopmost(above) && i < 1000; i++)
+        {
+            above = GetWindow(above, GwHwndPrevious);
+        }
+
+        if (above != 0 && above != window && IsTopmost(above))
+        {
+            SetWindowPos(window, above, 0, 0, 0, 0, flags);
+        }
+
+        return IsTopmost(window);
+    }
+
     /// <summary>All windows that can be seen, from the top one to the lowest.</summary>
     public static IReadOnlyList<StackedWindow> GetWindows()
     {
@@ -102,7 +133,7 @@ internal static class NativeMethods
             {
                 if (IsShown(window) && GetBounds(window) is { IsEmpty: false } bounds)
                 {
-                    found.Add(new StackedWindow(window, true, bounds, IsLayer(window)));
+                    found.Add(new StackedWindow(window, true, bounds, IsLayer(window), IsTopmost(window)));
                 }
 
                 return true;
