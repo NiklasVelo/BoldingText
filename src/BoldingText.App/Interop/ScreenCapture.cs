@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BoldingText.App.Overlay;
 using BoldingText.Core.Geometry;
@@ -15,14 +16,26 @@ internal static class ScreenCapture
     /// Takes a picture of a window as people see it, but without the emphasis. Places in it are relative to the window.
     /// </summary>
     /// <returns>Null if the window has moved meanwhile.</returns>
-    public static ScreenImage? TakeWindow(nint window)
+    public static ScreenImage? TakeWindow(nint window) => TakeWindow(window, out _);
+
+    /// <inheritdoc cref="TakeWindow(nint)"/>
+    /// <param name="window">The window.</param>
+    /// <param name="waited">For how long nothing was done but waiting until no overlay can be in the picture.</param>
+    public static ScreenImage? TakeWindow(nint window, out TimeSpan waited)
     {
+        waited = default;
         if (NativeMethods.GetBounds(window) is not { IsEmpty: false } bounds)
         {
             return null;
         }
 
-        var image = OverlayWindow.WithoutOverlays(() => Take(bounds));
+        var started = Stopwatch.GetTimestamp();
+        var (image, taking) = OverlayWindow.WithoutOverlays(() =>
+        {
+            var begin = Stopwatch.GetTimestamp();
+            return (Take(bounds), Stopwatch.GetElapsedTime(begin));
+        });
+        waited = Stopwatch.GetElapsedTime(started) - taking;
         return NativeMethods.GetBounds(window) == bounds ? image.Offset(-image.Left, -image.Top) : null;
     }
 

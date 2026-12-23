@@ -200,6 +200,9 @@ internal sealed class OverlayWindow : Window
 
             // Transparent windows fall back to grey text; behind every word there is a solid mask, so this is safe.
             RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
+
+            // Otherwise WPF draws text that moves less exactly, and a word that was moved looks different from a new one.
+            TextOptions.SetTextHintingMode(this, TextHintingMode.Fixed);
             AddVisualChild(_root);
         }
 

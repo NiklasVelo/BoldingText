@@ -144,4 +144,18 @@ public class EmphasisMeasureTests
         Assert.Null(Row(".#...#..").MeasureEmphasis(with, without)); // Still being scrolled.
         Assert.Null(with.MeasureEmphasis(with, with)); // Nothing to judge by.
     }
+
+    [Fact]
+    public void Old_text_is_neither_the_new_one_nor_its_emphasis()
+    {
+        var (without, with) = (Row("#...#..."), Row("##..##.."));
+        Assert.Equal(0, with.MeasureOther(with, without));
+        Assert.Equal(0, without.MeasureOther(with, without));
+
+        // One word has its emphasis back already, the other one not yet. That is no old text.
+        var half = Row("##..#...");
+        Assert.True(half.DifferenceTo(with) > 0 && half.DifferenceTo(without) > 0);
+        Assert.Equal(0, half.MeasureOther(with, without));
+        Assert.Equal(0.25, Row("#..##..#").MeasureOther(with, without));
+    }
 }

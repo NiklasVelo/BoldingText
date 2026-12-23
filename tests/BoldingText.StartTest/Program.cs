@@ -314,11 +314,15 @@ void TestSeveralWindows(AppDriver app)
     {
         Raise(later.Handle);
         Activate(later);
+
+        // It shows the same text as the others. Their number says nothing: the computer can have windows of its own.
         app.WaitUntil(
             "a window that opens later is emphasised by itself",
             stepLimit,
-            () => app.FindOverlay(later.Handle) != 0 && app.PageStatus.Contains(" words in the window in front, 3 windows", StringComparison.Ordinal),
-            app.DescribePageStatus);
+            () => app.FindOverlay(later.Handle) != 0 && IsBolder(later, leftBefore),
+            () => $"{PageTest.DescribeInk(Take(later), leftBefore)}; {app.DescribePageStatus()}");
+        var others = app.PageDetails.Split('\n').Where(line => line.StartsWith("other window: ", StringComparison.Ordinal));
+        log.Write($"Measured: {app.PageStatus} {string.Join("; ", others)}.");
     }
 
     // Without text, nothing happens: no message, and it stays on.

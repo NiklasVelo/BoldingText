@@ -58,10 +58,20 @@ for **each word on its own**:
 
 1. *It is unchanged:* its emphasis stays. `WordPrint` compares the strokes of the letters with the picture in which the word
    was found. What happens beside the word does not matter. After text recognition, not even what moves behind it matters,
-   because only the added strokes are drawn. The blinking text cursor does not count.
+   because only the added strokes are drawn. The blinking text cursor does not count, neither when it appears nor when it
+   stood beside the word while that was read.
 2. *It has moved:* if several words are missing, their distance is looked for, up, down and sideways. All words found there
    take their emphasis along. This covers scrolling, and also a new line that pushes the rest down.
 3. *It is gone:* only this emphasis disappears, with the next picture.
+
+A single picture can be misleading: a program is just painting its window anew, or a page is caught on its way. So
+`WordMemory` stands between the two:
+
+- Many programs clear a part of their window before they paint it. Words whose place is completely empty stay for another
+  0.1 s. If there is other text, they go at once.
+- Words that are gone are remembered for 20 s, up to 1500 per window. If one of them stands in its place again, it gets its
+  emphasis back at once, without reading. During the first second, it is also looked for elsewhere. Remembered words move
+  along when the rest is scrolled, so this works for scrolling back, too.
 
 **Reading** asks the program or recognises text, which takes a tenth of a second up to a few seconds. It never hides
 anything. When it is done, the new words are compared with the present picture and added (`WordFollower.Merge`). Whatever is
@@ -82,7 +92,9 @@ has to be hidden. This has two consequences:
 
 - It needs Windows 10 version 2004 or newer. On older versions, the app says so and stays off.
 - Screenshots and shared screens show the original. If someone wants the emphasis in them, there is a setting. Then the
-  overlays are left out only for the moments in which the app takes its own pictures. That makes it a little slower.
+  overlays are left out only for the moments in which the app takes its own pictures. That makes it a little slower: it has
+  to wait each time until no overlay can be in the picture. This does not count as work when it decides how soon to look
+  again.
 
 ## Reading: from text to emphasis
 
@@ -150,13 +162,15 @@ over; see [text-recognition.md](text-recognition.md).
 runner and needs no test mode in the app: it presses the real shortcut and compares pictures of the screen. For that, it
 switches on the setting that shows the emphasis in screenshots. The app then takes its overlays out of the screen for
 moments that nobody sees but a picture can catch. Windows tells about it, so `AppDriver.Capture` takes such a picture again.
+It asks after every step, because such a moment can also begin and end while the test waits.
 The parts, all of which run even if one fails:
 
 - **Settings:** a shortcut that the test holds itself is refused and the old one stays; a free one works at once and is in the
   file. The app starts with a broken settings file. The sample text is emphasised like any other window.
 - **Several windows:** one press emphasises two windows side by side, first the one in front, without bringing another one to
   the front. A window that opens later follows by itself. Going to the other window does not cost a single word in either. A
-  window without text leads to no message. The next press gives all windows their original look.
+  window without text leads to no message. The next press gives all windows their original look. How many windows the app
+  counts does not matter: the computer can have others open.
 - **Screenshots:** with the usual setting, a picture of the screen shows exactly the original, and in three seconds of rest
   not a single word is changed. That proves that the app never sees its own drawing.
 - **Text recognition** and **moving picture:** see [text-recognition.md](text-recognition.md#start-test).
@@ -168,12 +182,14 @@ The parts, all of which run even if one fails:
   - of lines that are half covered, the other half is emphasised, and no pixel of the covering window changes;
   - each longer emphasis makes the text bolder, no length or weight leads to fewer emphasised words than 40 percent, and
     the way back leads to the same picture;
+  - after resizing, all of the text is emphasised again; how long that takes is measured, without a limit;
   - **while something changes elsewhere** (ten letters typed into the first line, a number that counts on the page), a film
     must not show a single picture in which the emphasis of the other text is incomplete;
   - **after scrolling**, lines that could be seen before must not be without their emphasis for more than 0.5 s, with the
     slower setting for screenshots;
   - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1 s, and the
-    overlay looks the same as after switching it off and on;
+    overlay looks the same as after switching it off and on. Each pixel is judged for itself: new words may have their
+    emphasis or not yet, but no more than 0.1 percent of the pixels may belong to neither;
   - the processor time at rest is measured, without a limit;
   - the app answers while it waits for the program;
   - the overlay goes away when the window closes, and the emphasis stays on for the others.
@@ -202,7 +218,7 @@ on the page of the run, which needs no login (`LogReport`). It works from the lo
 crashed, ran out of time or never started.
 
 The app itself tells how it goes: the chosen element, the time per kind of request, how long looking takes, how many words
-have moved, gone or changed on the screen, the places of covering windows, how each font was chosen or why it was rejected, and the first word
+have moved, gone, come back or changed on the screen, the places of covering windows, how each font was chosen or why it was rejected, and the first word
 it did not find. This is the help text of its
 status line, so the start test can read it without a test mode.
 

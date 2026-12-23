@@ -27,7 +27,7 @@ public class WordFollowerTests
     private static Canvas NewPage() => new(Page, White) { HasDistinctLetters = true };
 
     /// <summary>A page that is scrolled down by some pixels.</summary>
-    private static Canvas Draw(int scrolled = 0, params (int Line, string Text)[] edits)
+    internal static Canvas Draw(int scrolled = 0, params (int Line, string Text)[] edits)
     {
         var canvas = NewPage();
         for (var i = 0; i < Lines.Length; i++)
@@ -74,7 +74,7 @@ public class WordFollowerTests
             image);
     }
 
-    private static IReadOnlyList<ShownWord> ReadPage(bool exact, int lines = 9) =>
+    internal static IReadOnlyList<ShownWord> ReadPage(bool exact, int lines = 9) =>
         Read(Draw().ToImage(), exact, i => i < lines ? (10 + (i * LineHeight), Lines[i]) : null);
 
     private static int CountWords(IEnumerable<string> lines) => lines.Sum(line => line.Split(' ').Length);
@@ -254,6 +254,52 @@ public class WordFollowerTests
         Assert.Same(words, WordFollower.Follow(words, canvas.ToImage(), []).Words);
     }
 
+    [Theory]
+    [InlineData(18)] // Before the first letter, as at the beginning of a line.
+    [InlineData(60)] // Between "The" and "quick".
+    [InlineData(210)] // Behind "fox".
+    public void A_word_read_beside_the_text_cursor_stays_when_the_cursor_blinks(int x)
+    {
+        var canvas = Draw();
+        canvas.Fill(new PixelRect(x, 10, 1, 22), Black);
+        var withCursor = canvas.ToImage();
+        var runs = new[] { new Capture.TextRun(Lines[0], new PixelRect(20, 10, 190, 22), new("Block", 15, 400, false, false, Black)) };
+        var words = ShownWord.From(
+            PageLayout.Arrange(
+                new Capture.PageContent(Page, runs, []), withCursor, [], new PixelRect(x, 10, 1, 22), 1, EmphasisOptions.Default, new PageLayoutTests.BlockFont()).Chunks,
+            withCursor);
+        Assert.Equal(4, words.Count);
+
+        Assert.Same(words, WordFollower.Follow(words, Draw().ToImage(), []).Words);
+        Assert.Same(words, WordFollower.Follow(words, withCursor, []).Words);
+    }
+
+    [Fact]
+    public void A_word_recognised_beside_the_text_cursor_stays_when_the_cursor_blinks()
+    {
+        var canvas = Draw();
+        canvas.Fill(new PixelRect(210, 8, 1, 24), Black);
+        var words = Read(canvas.ToImage(), false, i => i == 0 ? (10, Lines[0]) : null);
+        Assert.Equal(4, words.Count);
+        Assert.Same(words, WordFollower.Follow(words, Draw().ToImage(), []).Words);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_text_cursor_may_stand_on_a_letter(bool turnsColors)
+    {
+        var words = ReadPage(exact: true);
+        var original = Draw().ToImage();
+        var canvas = Draw();
+        for (var y = 10; y < 32; y++)
+        {
+            canvas.Fill(new PixelRect(81, y, 1, 1), turnsColors && original[81, y] == Black ? White : Black);
+        }
+
+        Assert.Same(words, WordFollower.Follow(words, canvas.ToImage(), []).Words);
+    }
+
     [Fact]
     public void Keeps_what_another_window_covers_until_it_can_be_seen_again()
     {
@@ -341,6 +387,155 @@ public class WordFollowerTests
     {
         var word = ReadPage(exact: true)[0];
         Assert.DoesNotContain("The", $"{word} {word.Drawing}", StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Uses the pages of <see cref="WordFollowerTests"/>.</summary>
+public class WordMemoryTests
+{
+    private static readonly Rgb White = new(255, 255, 255);
+    private static readonly PixelRect Page = new(0, 0, 500, 300);
+    private readonly WordMemory _memory = new();
+    private ScreenImage? _before;
+
+    private static ScreenImage Empty => new Canvas(Page, White).ToImage();
+
+    private static ScreenImage Other
+    {
+        get
+        {
+            var canvas = new Canvas(Page, White) { HasDistinctLetters = true };
+            for (var i = 0; i < 9; i++)
+            {
+                canvas.Draw("ZZZZZZZ XXXXXXXXXXXX YYYY", 25, 14 + (i * 30), new Rgb(40, 60, 90), 3);
+            }
+
+            return canvas.ToImage();
+        }
+    }
+
+    private MemoryResult Look(IReadOnlyList<ShownWord> words, ScreenImage now, int time, params PixelRect[] covered)
+    {
+        var result = _memory.Follow(words, now, covered, _before, TimeSpan.FromMilliseconds(time));
+        _before = now;
+        return result;
+    }
+
+    [Fact]
+    public void Without_a_change_everything_stays_the_same_object()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        for (var time = 0; time < 500; time += 50)
+        {
+            var result = Look(words, WordFollowerTests.Draw().ToImage(), time);
+            Assert.Same(words, result.Words);
+            Assert.False(result.HasChanged);
+        }
+    }
+
+    [Fact]
+    public void Words_stay_while_the_window_is_painted_anew()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, WordFollowerTests.Draw().ToImage(), 0);
+        var empty = Look(words, Empty, 50);
+        Assert.Equal(words.Count, empty.Words.Count);
+        Assert.Empty(empty.Gone);
+        Assert.True(empty.IsWaiting);
+
+        var again = Look(empty.Words, WordFollowerTests.Draw().ToImage(), 90);
+        Assert.Equal(words.Count, again.Words.Count);
+        Assert.False(again.HasChanged);
+    }
+
+    [Fact]
+    public void Words_go_if_their_place_stays_empty()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, WordFollowerTests.Draw().ToImage(), 0);
+        var empty = Look(words, Empty, 50);
+
+        // The picture is the same as the last one, in which the words were missing already.
+        var later = Look(empty.Words, Empty, 160);
+        Assert.Empty(later.Words);
+        Assert.Equal(words.Count, later.Gone.Count);
+        Assert.False(later.IsWaiting);
+    }
+
+    [Fact]
+    public void Other_text_takes_the_emphasis_away_at_once()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, WordFollowerTests.Draw().ToImage(), 0);
+        var result = Look(words, Other, 50);
+        Assert.Empty(result.Words);
+        Assert.False(result.IsWaiting);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(45)] // The page went on moving meanwhile.
+    public void One_misleading_picture_costs_no_reading(int scrolled)
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, WordFollowerTests.Draw().ToImage(), 0);
+        Assert.Empty(Look(words, Other, 50).Words);
+
+        var result = Look([], WordFollowerTests.Draw(scrolled).ToImage(), 100);
+        var expected = WordFollower.Follow(words, WordFollowerTests.Draw(scrolled).ToImage(), []).Words;
+        Assert.Equal(expected.Count, result.Back);
+        Assert.All(result.Words, word => Assert.Equal(-scrolled, word.Y));
+        Assert.All(result.Words, word => Assert.Contains(words, other => ReferenceEquals(other.Drawing, word.Drawing)));
+        Assert.Same(result.Words, Look(result.Words, WordFollowerTests.Draw(scrolled).ToImage(), 150).Words);
+    }
+
+    [Fact]
+    public void Scrolling_back_brings_the_words_back()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        var shown = words;
+        for (var i = 0; i <= 24; i++)
+        {
+            // Down and back again within ten seconds.
+            shown = Look(shown, WordFollowerTests.Draw(10 * (12 - Math.Abs(12 - i))).ToImage(), i * 400).Words;
+        }
+
+        Assert.Equal(words.Count, shown.Count);
+        Assert.All(shown, word => Assert.Equal((0, 0), (word.X, word.Y)));
+    }
+
+    [Fact]
+    public void Words_do_not_come_back_onto_others_below_windows_or_after_a_long_time()
+    {
+        var page = WordFollowerTests.Draw().ToImage();
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, page, 0);
+        Look(words, Other, 50);
+        Assert.Equal(0, Look(words, page, 100).Back);
+
+        Look(words, Other, 150);
+        Assert.Equal(0, Look([], page, 200, Page).Back);
+        Look([], Other, 250);
+        Assert.Equal(0, Look([], page, 30000).Back);
+    }
+
+    [Fact]
+    public void After_another_setting_the_old_emphasis_does_not_come_back()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look(words, WordFollowerTests.Draw().ToImage(), 0);
+        Look(words, Other, 50);
+        _memory.Clear();
+        Assert.Empty(Look([], WordFollowerTests.Draw().ToImage(), 100).Words);
+    }
+
+    [Fact]
+    public void Read_words_that_were_missed_in_one_picture_are_found_in_the_next()
+    {
+        var words = WordFollowerTests.ReadPage(exact: true);
+        Look([], Other, 0);
+        _memory.Add(words, TimeSpan.Zero);
+        Assert.Equal(words.Count, Look([], WordFollowerTests.Draw().ToImage(), 50).Back);
     }
 }
 

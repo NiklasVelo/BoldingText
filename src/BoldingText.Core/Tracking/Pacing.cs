@@ -12,7 +12,10 @@ public static class Pacing
     private static readonly TimeSpan CalmAfter = TimeSpan.FromSeconds(1.5);
 
     /// <summary>How long to wait after a look at the window.</summary>
-    /// <param name="duration">How long the look took.</param>
+    /// <param name="duration">
+    /// How long the look kept the computer busy. Waiting for a picture does not count for the window in front, or its emphasis
+    /// would follow at half the speed.
+    /// </param>
     /// <param name="isFront">Whether it is the window in front.</param>
     /// <param name="sinceChange">Time since emphasised words last moved or changed.</param>
     /// <param name="sinceInput">Time since the last input anywhere on the computer.</param>

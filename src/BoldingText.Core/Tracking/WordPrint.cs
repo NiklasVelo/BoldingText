@@ -75,20 +75,17 @@ public sealed class WordPrint
 
         var kinds = new Kind[colors.Length];
         var contrast = background is { } behind ? colors.Max(color => color.DistanceTo(behind)) : 0;
-        var strokes = new List<int>();
         for (var i = 0; i < colors.Length; i++)
         {
             kinds[i] = background is not { } plain ? (colors[i].DistanceTo(text) <= Tolerance ? Kind.Stroke : Kind.Other)
                 : colors[i].DistanceTo(plain) <= Math.Min(Tolerance / 2, contrast / 4) ? Kind.Background
                 : colors[i].DistanceTo(plain) >= contrast * 0.55 ? Kind.Stroke
                 : Kind.Other;
-            if (kinds[i] == Kind.Stroke)
-            {
-                strokes.Add(i);
-            }
         }
 
-        return strokes.Count < 4 ? null : new WordPrint(area, colors, kinds, [.. strokes], text, needsBackground);
+        LeaveOutCursor(image, area, kinds, colors, isTight: !needsBackground);
+        int[] strokes = [.. Enumerable.Range(0, kinds.Length).Where(i => kinds[i] == Kind.Stroke)];
+        return strokes.Length < 4 ? null : new WordPrint(area, colors, kinds, strokes, text, needsBackground);
     }
 
     /// <summary>Whether the word stands in another picture, moved by some pixels.</summary>
@@ -102,12 +99,18 @@ public sealed class WordPrint
 
         Span<int> added = stackalloc int[Math.Min(Area.Width, 2048)];
         added.Clear();
-        var (background, changed) = (0, 0);
+        var (background, changed, cursor) = (0, 0, -1);
         for (var start = 0; start < Area.Width; start += _segment)
         {
             var (strokes, lost) = (0, 0);
             for (var column = start; column < Math.Min(start + _segment, Area.Width); column++)
             {
+                if ((cursor < 0 || column - cursor < CursorWidth(Area)) && IsCursor(image, x, y, column))
+                {
+                    cursor = cursor < 0 ? column : cursor;
+                    continue;
+                }
+
                 for (var row = 0; row < Area.Height; row++)
                 {
                     var i = (row * Area.Width) + column;
@@ -170,6 +173,123 @@ public sealed class WordPrint
         return true;
     }
 
+    /// <summary>Whether there is nothing at all in the place of the word, as while a program paints its window anew.</summary>
+    public bool IsEmptyIn(ScreenImage image, int x, int y)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (!IsInside(image, x, y))
+        {
+            return false;
+        }
+
+        var first = image[Area.Left + x, Area.Top + y];
+        for (var i = 0; i < _colors.Length; i++)
+        {
+            if (image[Area.Left + x + (i % Area.Width), Area.Top + y + (i / Area.Width)].DistanceTo(first) > Tolerance / 2)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The text cursor is thinner than any letter.</summary>
+    private static int CursorWidth(PixelArea area) => Math.Max(1, area.Height / 12);
+
+    /// <summary>
+    /// If the word is read while the blinking text cursor stands beside it, the cursor must not become a part of the word.
+    /// Otherwise the word would be gone as soon as the cursor blinks. It is told from a letter by going on above and below.
+    /// </summary>
+    private static void LeaveOutCursor(ScreenImage image, PixelArea area, Kind[] kinds, Rgb[] colors, bool isTight)
+    {
+        // Redrawn words have an empty row above and below their letters already.
+        if (isTight && (area.Top <= image.Top || area.Bottom >= image.Top + image.Height))
+        {
+            return;
+        }
+
+        for (var column = 0; column < area.Width;)
+        {
+            var end = column;
+            while (end < area.Width && IsLine(end))
+            {
+                end++;
+            }
+
+            for (var i = column; end - column <= CursorWidth(area) && i < end; i++)
+            {
+                for (var row = 0; row < area.Height; row++)
+                {
+                    kinds[(row * area.Width) + i] = Kind.Other;
+                }
+            }
+
+            column = end + 1;
+        }
+
+        bool IsLine(int column)
+        {
+            for (var row = 0; row < area.Height; row++)
+            {
+                if (kinds[(row * area.Width) + column] != Kind.Stroke)
+                {
+                    return false;
+                }
+            }
+
+            var color = colors[column];
+            return !isTight
+                || (image[area.Left + column, area.Top - 1].DistanceTo(color) <= Tolerance
+                    && image[area.Left + column, area.Bottom].DistanceTo(color) <= Tolerance);
+        }
+    }
+
+    /// <summary>
+    /// Whether the text cursor stands in this column now, perhaps on a letter: everything is different from the row above the
+    /// letters to the row below them. Only for words that are drawn anew; the others are taken without these rows.
+    /// </summary>
+    private bool IsCursor(ScreenImage image, int x, int y, int column)
+    {
+        if (!_needsBackground || !HasChanged(0) || !HasChanged(Area.Height - 1))
+        {
+            return false;
+        }
+
+        var (known, changed) = (0, 0);
+        for (var row = 0; row < Area.Height; row++)
+        {
+            if (_kinds[(row * Area.Width) + column] != Kind.Other)
+            {
+                known++;
+                changed += HasChanged(row) ? 1 : 0;
+            }
+        }
+
+        // On a letter of the same colour, some programs do not turn the colours round.
+        return changed >= known * 0.8 || IsPlain();
+
+        bool HasChanged(int row)
+        {
+            var i = (row * Area.Width) + column;
+            return _kinds[i] != Kind.Other && image[Area.Left + x + column, Area.Top + y + row].DistanceTo(_colors[i]) > Tolerance;
+        }
+
+        bool IsPlain()
+        {
+            var color = image[Area.Left + x + column, Area.Top + y];
+            for (var row = 1; row < Area.Height; row++)
+            {
+                if (image[Area.Left + x + column, Area.Top + y + row].DistanceTo(color) > Tolerance)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
     private bool IsInside(ScreenImage image, int x, int y) =>
         Area.Left + x >= image.Left && Area.Top + y >= image.Top
         && Area.Right + x <= image.Left + image.Width && Area.Bottom + y <= image.Top + image.Height;
@@ -189,7 +309,7 @@ public sealed class WordPrint
         }
 
         var width = last - first + 1;
-        var isCursor = width <= Math.Max(1, Area.Height / 12) && total >= width * Area.Height * 0.6;
+        var isCursor = width <= CursorWidth(Area) && total >= width * Area.Height * 0.6;
         return total > StrayPixels && !isCursor;
     }
 }

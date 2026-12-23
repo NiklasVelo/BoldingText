@@ -208,7 +208,7 @@ public static class WordFollower
     }
 
     /// <summary>Finds words by their place without comparing each with all others.</summary>
-    private sealed class WordPlaces
+    internal sealed class WordPlaces
     {
         private const int RowHeight = 32;
         private readonly Dictionary<int, List<ShownWord>> _rows = [];

@@ -634,16 +634,18 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     }
 
     /// <summary>
-    /// Changes the text and films what can be seen. Every picture has to show the new text, either in its original look
-    /// or correctly emphasised. Anything else is old text above new, which may last only for a moment.
+    /// Changes the text and films what can be seen. Every picture has to show the new text, each word either in its original
+    /// look or correctly emphasised. Anything else is old text above new, which may last only for a moment.
     /// </summary>
     private void CheckContent(Action change)
     {
         var limit = TimeSpan.FromMilliseconds(1000);
         TakePicture("before-change");
+        LogActivity("before the content changed");
         change();
         SetPointer();
         var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4));
+        LogActivity("after the content changed");
 
         var with = TakePicture("changed-with");
         CheckOverlay();
@@ -656,10 +658,14 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
 
         // Switched on again, everything is read afresh. The overlay that had followed the change must look the same.
         SwitchOn(StepLimit);
-        TakePicture("changed-with-again", picture => picture.DifferenceTo(with) < ClearChange, picture => DescribeSame(picture, with));
+        TakePicture(
+            "changed-with-again",
+            picture => picture.DifferenceTo(with) < ClearChange,
+            picture => FormattableString.Invariant(
+                $"{picture.MeasureEmphasis(with, without) ?? -1:P1} of the emphasis is as before (-100 % if the text is not the same), {picture.MeasureOther(with, without):P2} of the pixels are neither as before nor as without; ")
+                + DescribeSame(picture, with));
 
-        var old = frames.FindLastIndex(frame =>
-            frame.Picture.DifferenceTo(with) >= ClearChange && frame.Picture.DifferenceTo(without) >= ClearChange);
+        var old = frames.FindLastIndex(frame => frame.Picture.MeasureOther(with, without) >= Picture.OldText);
         var last = old < 0 ? TimeSpan.Zero : frames[old].Time;
         var done = frames.FindIndex(frame => frame.Picture.DifferenceTo(with) < ClearChange);
         log.Write(done < 0
@@ -681,8 +687,23 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var bounds = GetBounds(_window);
         SetBounds(_window, bounds.Left, bounds.Top, bounds.Right - bounds.Left - 140, bounds.Bottom - bounds.Top - 60);
         CheckOverlay();
-        TakePicture("7-resized");
+
+        // Lines can break elsewhere now, and then their words have to be read again. A picture is steady before that, too, so
+        // it is compared with one of the finished text. The next steps need all of the emphasis from their beginning.
+        var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(3));
+        SwitchOff();
+        TakePicture("7-resized-without");
+        SwitchOn(StepLimit);
+        Thread.Sleep(2000);
+        var with = TakePicture("7-resized");
+        var done = frames.FindIndex(frame => frame.Picture.DifferenceTo(with) < ClearChange);
+        log.Write(done < 0
+            ? "Measured: after resizing, the text was not completely emphasised within the film."
+            : FormattableString.Invariant(
+                $"Measured: after resizing, the text was completely emphasised after {frames[done].Time.TotalMilliseconds:0} ms."));
     }
+
+    private void LogActivity(string when) => log.Write($"Measured: {when}, {app.DescribeActivity()}.");
 
     /// <summary>
     /// Something changes away from the text, again and again. The emphasis of the text must not even blink.
@@ -691,8 +712,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
     {
         var area = findUnchanged();
         SetPointer();
+        LogActivity("before something changed elsewhere");
         var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(4), change)
             .ConvertAll(frame => (frame.Time, Part(frame.Picture, area)));
+        LogActivity("after something changed elsewhere");
         var with = Part(TakePicture("elsewhere-with"), area);
         SwitchOff();
         var without = Part(TakePicture("elsewhere-without"), area);
@@ -718,8 +741,10 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
             bounds.Right - 60,
             bounds.Top + ((bounds.Bottom - bounds.Top) * 55 / 100));
         var movedBefore = app.GetNumber("words moved");
+        LogActivity("before scrolling");
         ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 2);
         var frames = app.Film(() => middle, TimeSpan.FromSeconds(3));
+        LogActivity("after scrolling");
         var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange,
             _ => "expected another picture than before scrolling");
         CheckOverlay();

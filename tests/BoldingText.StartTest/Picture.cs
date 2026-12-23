@@ -3,6 +3,12 @@ namespace BoldingText.StartTest;
 /// <summary>Pixels of a part of the screen: four bytes each (blue, green, red, unused), row by row.</summary>
 internal sealed record Picture(int Width, int Height, byte[] Pixels)
 {
+    /// <summary>
+    /// More pixels than this, as a share, that belong neither to the new text nor to its emphasis are old text. That is less
+    /// than one line of text in a window of the start test.
+    /// </summary>
+    public const double OldText = 0.001;
+
     /// <summary>Smaller differences in a colour channel do not count, such as rounding while drawing.</summary>
     private const int Tolerance = 40;
 
@@ -140,6 +146,21 @@ internal sealed record Picture(int Width, int Height, byte[] Pixels)
         }
 
         return emphasis == 0 || same < rest * sameText ? null : (double)emphasized / emphasis;
+    }
+
+    /// <summary>
+    /// Share of pixels that look neither like the emphasised text nor like the original. Words can have their emphasis or not,
+    /// each for itself; whatever is left is old text or emphasis in a wrong place.
+    /// </summary>
+    public double MeasureOther(Picture with, Picture without)
+    {
+        var other = 0;
+        for (var i = 0; i < Pixels.Length; i += 4)
+        {
+            other += DiffersAt(with, i) && DiffersAt(without, i) ? 1 : 0;
+        }
+
+        return (double)other / (Width * Height);
     }
 
     /// <summary>The colour of most pixels, as 0xRRGGBB.</summary>

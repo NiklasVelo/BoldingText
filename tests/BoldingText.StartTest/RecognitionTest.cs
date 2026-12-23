@@ -259,8 +259,10 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
     private void CheckContent(Action change)
     {
         var limit = TimeSpan.FromMilliseconds(1000);
+        log.Write($"Measured: before the text changed, {app.DescribeActivity()}.");
         change();
         var frames = app.Film(() => GetVisibleBounds(_window), TimeSpan.FromSeconds(5));
+        log.Write($"Measured: after the text changed, {app.DescribeActivity()}.");
 
         app.WaitUntil("the new text is recognised", StepLimit, () => IsOn, app.DescribePageStatus);
         var with = TakePicture("changed-with");
@@ -273,8 +275,8 @@ internal sealed partial class RecognitionTest(AppDriver app, string outputFolder
             throw new StartTestException($"The new text is not emphasised. Actual: {Describe(with, without, "first")}.");
         }
 
-        var old = frames.FindLastIndex(frame =>
-            frame.Picture.DifferenceTo(with) >= ClearChange && frame.Picture.DifferenceTo(without) >= ClearChange);
+        // The second text keeps its emphasis while the first one has none yet, so each pixel has to be judged for itself.
+        var old = frames.FindLastIndex(frame => frame.Picture.MeasureOther(with, without) >= Picture.OldText);
         var last = old < 0 ? TimeSpan.Zero : frames[old].Time;
         log.Write(FormattableString.Invariant(
             $"Measured: after a change that was not reported, old letters were seen for at most {last.TotalMilliseconds:0} ms ({frames.Count} pictures)."));

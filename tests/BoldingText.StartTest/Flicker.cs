@@ -33,6 +33,7 @@ internal static class Flicker
         var (judged, incomplete, lowest, worst) = (0, 0, 1.0, -1);
         var (gap, longest) = (TimeSpan.Zero, TimeSpan.Zero);
         TimeSpan? begin = null;
+        var moments = new List<string>();
         for (var i = 0; i < frames.Count; i++)
         {
             if (frames[i].Picture.MeasureEmphasis(with, without) is not { } share)
@@ -49,6 +50,7 @@ internal static class Flicker
             if (share < Complete)
             {
                 incomplete++;
+                moments.Add(FormattableString.Invariant($"{share:P0} at {frames[i].Time.TotalMilliseconds:0} ms"));
                 begin ??= frames[i].Time;
 
                 // Until the next picture that is complete, as far as anybody knows.
@@ -63,6 +65,11 @@ internal static class Flicker
 
         log.Write(FormattableString.Invariant(
             $"Measured: {when}, the emphasis was incomplete in {incomplete} of {judged} pictures ({frames.Count} taken in {frames[^1].Time.TotalMilliseconds:0} ms), for at most {longest.TotalMilliseconds:0} ms at a time; lowest share {lowest:P0}."));
+        if (moments.Count > 0)
+        {
+            log.Write($"Measured: {when}, incomplete: {string.Join(", ", moments.Take(12))}{(moments.Count > 12 ? ", ..." : string.Empty)}.");
+        }
+
         if (judged < 3)
         {
             throw new StartTestException($"Only {judged} of {frames.Count} pictures could be judged {when}. Emphasised and original text: {PageTest.DescribeInk(with, without)}.");

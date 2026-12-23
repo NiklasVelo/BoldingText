@@ -63,6 +63,7 @@ internal sealed class PageOverlay : IDisposable
 
     // Only for looking, which runs one after the other.
     private readonly ChangeMap _map = new();
+    private readonly WordMemory _memory = new();
     private readonly List<(PixelRect Area, TimeSpan LastSeen)> _recentlyCovered = [];
     private IReadOnlyList<PixelRect> _lastCovered = [];
 
@@ -106,8 +107,8 @@ internal sealed class PageOverlay : IDisposable
     private string _start = string.Empty;
     private PixelRect _caret;
     private int _total;
-    private (int Readings, int Looks, int Drawn, int Moved, int Gone) _counts;
-    private (TimeSpan Last, TimeSpan Longest) _lookTime;
+    private (int Readings, int Looks, int Drawn, int Moved, int Gone, int Back, int Raised) _counts;
+    private (TimeSpan Last, TimeSpan Longest, TimeSpan Waited) _lookTime;
 
     // Used on the worker only.
     private UiaPage? _page;
@@ -183,10 +184,12 @@ internal sealed class PageOverlay : IDisposable
             $"captures: {_counts.Readings}",
             FormattableString.Invariant($"last capture: {_readingTime.TotalMilliseconds:0} ms"),
             $"looks: {_counts.Looks}",
-            FormattableString.Invariant($"last look: {_lookTime.Last.TotalMilliseconds:0} ms, longest {_lookTime.Longest.TotalMilliseconds:0} ms"),
+            FormattableString.Invariant($"last look: {_lookTime.Last.TotalMilliseconds:0} ms, longest {_lookTime.Longest.TotalMilliseconds:0} ms; the last one waited {_lookTime.Waited.TotalMilliseconds:0} ms for its picture"),
             $"changes on screen: {_counts.Drawn}",
             $"words moved: {_counts.Moved}",
             $"words gone: {_counts.Gone}",
+            $"words back: {_counts.Back}",
+            $"overlay put back in place: {_counts.Raised}",
             "element: " + (_chosen ?? "none"),
             "text recognition: " + (!_recognizes ? "not used" : _recognition.IsAvailable == false ? "no language pack" : "used"),
             "covering windows: " + (_covered.Count == 0 ? "none" : string.Join(" + ", _covered)),
@@ -247,6 +250,7 @@ internal sealed class PageOverlay : IDisposable
         var above = Stacking.Above(windows, Window);
         if (_overlay.IsVisible && !Stacking.IsInPlace(above, _overlay.Handle))
         {
+            _counts.Raised++;
             NativeMethods.PlaceAbove(_overlay.Handle, Window);
         }
 
@@ -321,14 +325,15 @@ internal sealed class PageOverlay : IDisposable
             var look = await _eye.RunAsync(
                 () => Look(words, before, reading, replaceAll, readable), isUrgent: _isFront);
             var now = _clock.Elapsed;
-            _nextLook = Max(_nextLook, now + Pacing.RestAfterLook(now - started, _isFront, now - _lastChange, sinceInput));
+            var busy = _isFront && look is not null ? now - started - look.Waited : now - started;
+            _nextLook = Max(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, now - _lastChange, sinceInput));
             if (_disposed || look is null)
             {
                 return;
             }
 
             _counts.Looks++;
-            _lookTime = (now - started, Max(now - started, _lookTime.Longest));
+            _lookTime = (now - started, Max(now - started, _lookTime.Longest), look.Waited);
             (_words, _picture, _unread) = (look.Words, look.Picture, look.Unread);
             var drawn = _overlay.ShowWords(look.Words);
             if (!_overlay.IsVisible)
@@ -343,6 +348,7 @@ internal sealed class PageOverlay : IDisposable
                 Drawn = _counts.Drawn + drawn,
                 Moved = _counts.Moved + look.Moved,
                 Gone = _counts.Gone + look.Gone,
+                Back = _counts.Back + look.Back,
             };
             if (reading is not null)
             {
@@ -352,10 +358,10 @@ internal sealed class PageOverlay : IDisposable
                 TakeReport(reading);
             }
 
-            if (look.Moved > 0 || look.Gone > 0)
+            if (look.HasChanged)
             {
                 _lastChange = now;
-                _nextLook = Min(_nextLook, now + Pacing.RestAfterLook(now - started, _isFront, TimeSpan.Zero, sinceInput));
+                _nextLook = Min(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, TimeSpan.Zero, sinceInput));
             }
 
             if (drawn > 0 || reading is not null)
@@ -383,7 +389,8 @@ internal sealed class PageOverlay : IDisposable
     {
         // Asked before and after, because a menu can open just now.
         var coveredBefore = FindCovered();
-        if (Guard(() => ScreenCapture.TakeWindow(Window)) is not { } now)
+        var waited = TimeSpan.Zero;
+        if (Guard(() => ScreenCapture.TakeWindow(Window, out waited)) is not { } now)
         {
             return null;
         }
@@ -395,8 +402,8 @@ internal sealed class PageOverlay : IDisposable
             _map.Look(now, time);
         }
 
-        var follow = WordFollower.Follow(
-            words, now, covered, Stacking.AreStillCovered(_lastCovered, covered) ? before : null);
+        var follow = _memory.Follow(
+            words, now, covered, Stacking.AreStillCovered(_lastCovered, covered) ? before : null, time);
         _lastCovered = covered;
         Forget(follow.Gone);
         var result = follow.Words;
@@ -409,16 +416,21 @@ internal sealed class PageOverlay : IDisposable
             {
                 // Words that are covered now have not been read with these settings.
                 _map.Forget(now.Bounds);
+                _memory.Clear();
             }
 
             _map.MarkRead(reading.Picture, reading.Area);
             Forget(read.Gone);
+            _memory.Add(
+                reading.Words.ExceptBy(
+                    read.Words.Select(word => word.Drawing), word => word.Drawing, ReferenceEqualityComparer.Instance),
+                time);
             Forget(reading.Unsteady);
             readable = reading.Readable;
         }
 
         var unread = _map.FindUnread(time, readable.IsEmpty ? now.Bounds : readable, covered);
-        return new LookResult(result, now, unread, follow.Moved, follow.Gone.Count);
+        return new LookResult(result, now, unread, follow.Moved, follow.Gone.Count, follow.Back, follow.HasChanged, waited);
 
         void Forget(IReadOnlyList<PixelRect> areas)
         {
@@ -737,7 +749,14 @@ internal sealed class PageOverlay : IDisposable
     }
 
     private sealed record LookResult(
-        IReadOnlyList<ShownWord> Words, ScreenImage Picture, UnreadContent Unread, int Moved, int Gone)
+        IReadOnlyList<ShownWord> Words,
+        ScreenImage Picture,
+        UnreadContent Unread,
+        int Moved,
+        int Gone,
+        int Back,
+        bool HasChanged,
+        TimeSpan Waited)
     {
         public override string ToString() => $"{nameof(LookResult)} ({Words.Count} words)";
     }

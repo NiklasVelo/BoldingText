@@ -13,6 +13,11 @@ internal sealed class AppDriver : IDisposable
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>
+    /// If this much time passes between two questions, the app can have left its overlays out and shown them again meanwhile.
+    /// </summary>
+    private static readonly TimeSpan HeldUp = TimeSpan.FromMilliseconds(50);
+
     private readonly Process _process;
     private readonly Log _log;
     private readonly string _outputFolder;
@@ -39,6 +44,25 @@ internal sealed class AppDriver : IDisposable
         };
         _process.Start();
         _process.BeginErrorReadLine();
+    }
+
+    /// <summary>Pictures of which nobody knows for certain whether the overlays were in them, because the computer was too slow.</summary>
+    public int UncertainPictures { get; private set; }
+
+    /// <summary>What the app has done so far, to be compared with later. Tells a real gap from a fault of the pictures.</summary>
+    /// <remarks>Short, because the space for annotations is limited.</remarks>
+    public string DescribeActivity()
+    {
+        var facts = PageDetails.Split('\n')
+            .Select(line => line.Split(": ", 2))
+            .Where(parts => parts.Length == 2)
+            .DistinctBy(parts => parts[0])
+            .ToDictionary(parts => parts[0], parts => parts[1]);
+        return $"{Get("captures")} readings (last {Get("last capture")}), {Get("looks")} looks (last {Get("last look")}), "
+            + $"words moved {Get("words moved")}, gone {Get("words gone")}, back {Get("words back")}, changes {Get("changes on screen")}, "
+            + $"overlay raised {Get("overlay put back in place")}, uncertain pictures {UncertainPictures}";
+
+        string Get(string name) => facts.GetValueOrDefault(name, "unknown");
     }
 
     /// <summary>Opens the sample text from the settings.</summary>
@@ -92,23 +116,62 @@ internal sealed class AppDriver : IDisposable
     /// Copies a part of the screen as people see it. The app leaves its overlays out of pictures for the moments in which it
     /// takes its own; such a picture would show a gap that nobody has seen. So it is taken again.
     /// </summary>
+    /// <remarks>
+    /// The app leaves them out for at least one whole picture of the screen. Asking only before and after would miss that if
+    /// all of it lies in between, so it is asked after each picture. If this program itself was held up for longer, nobody
+    /// knows, and the picture is taken again, too.
+    /// </remarks>
     public Picture Capture(NativeRect area)
     {
+        Picture? uncertain = null;
+        var held = 0;
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            if (!FindOverlays().Exists(IsLeftOutOfPictures))
+            var overlays = FindOverlays();
+            var isSteady = true;
+            var clock = Stopwatch.StartNew();
+            if (AreShown())
             {
                 // The change can still be on its way to the screen.
                 WaitForNextPicture();
-                WaitForNextPicture();
-                var picture = CaptureScreen(area);
-                if (!FindOverlays().Exists(IsLeftOutOfPictures))
+                if (AreShown())
                 {
-                    return picture;
+                    WaitForNextPicture();
+                    if (AreShown())
+                    {
+                        var picture = CaptureScreen(area);
+                        if (AreShown())
+                        {
+                            if (isSteady)
+                            {
+                                return picture;
+                            }
+
+                            uncertain = picture;
+                            if (++held == 3)
+                            {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
 
+            bool AreShown()
+            {
+                isSteady &= clock.Elapsed < HeldUp;
+                var shown = !overlays.Exists(IsLeftOutOfPictures);
+                clock.Restart();
+                return shown;
+            }
+
             Thread.Sleep(2);
+        }
+
+        if (uncertain is not null)
+        {
+            UncertainPictures++;
+            return uncertain;
         }
 
         throw new StartTestException("There was no moment in which a picture could show the overlays.");
