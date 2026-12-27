@@ -21,6 +21,12 @@ internal sealed class TargetProgram : IDisposable
     public nint Window { get; }
 
     /// <summary>
+    /// Steps of the mouse wheel that scroll by less than half of the text in the window of the test. Notepad moves by three
+    /// lines with each, Edge by a share of its window: two steps would push nearly every line out of view.
+    /// </summary>
+    public int WheelSteps { get; private init; } = 2;
+
+    /// <summary>
     /// The part of the window that shows the text, without scroll bars. Not asked before <see cref="LogTextFacts"/>.
     /// </summary>
     public NativeRect GetContentBounds()
@@ -87,7 +93,8 @@ internal sealed class TargetProgram : IDisposable
             },
             "Chrome_WidgetWin_1",
             "The harbour",
-            log);
+            log,
+            wheelSteps: 1);
     }
 
     /// <summary>
@@ -257,7 +264,7 @@ internal sealed class TargetProgram : IDisposable
     /// Starts a program and waits for its window. The window can belong to another process than the one started, so it
     /// is recognised by class and title.
     /// </summary>
-    private static TargetProgram Start(ProcessStartInfo info, string windowClass, string title, Log log)
+    private static TargetProgram Start(ProcessStartInfo info, string windowClass, string title, Log log, int wheelSteps = 2)
     {
         info.UseShellExecute = false;
         var before = GetVisibleWindows();
@@ -270,7 +277,7 @@ internal sealed class TargetProgram : IDisposable
             if (window != 0)
             {
                 log.Write($"OK: {Path.GetFileName(info.FileName)} {FileVersionInfo.GetVersionInfo(info.FileName).ProductVersion} shows its window.");
-                return new TargetProgram(process, window, log);
+                return new TargetProgram(process, window, log) { WheelSteps = wheelSteps };
             }
 
             Thread.Sleep(200);

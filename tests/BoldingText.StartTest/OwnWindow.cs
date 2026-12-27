@@ -29,6 +29,9 @@ internal sealed class OwnWindow : IDisposable
                 WindowStartupLocation = WindowStartupLocation.Manual,
                 Content = new StackPanel { Margin = new Thickness(24), Children = { createContent() } },
             };
+
+            // Otherwise Windows moves and fades it in for a while, and the first picture shows it on its way.
+            window.SourceInitialized += (_, _) => NativeMethods.DisableTransitions(new WindowInteropHelper(window).Handle);
             window.ContentRendered += (_, _) =>
                 opened.TrySetResult((new WindowInteropHelper(window).Handle, window.Dispatcher));
             window.Show();

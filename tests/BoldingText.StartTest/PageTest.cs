@@ -753,7 +753,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var movedBefore = app.GetNumber("words moved");
         LogActivity("before scrolling");
         var start = Stopwatch.GetTimestamp();
-        ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, 2);
+        ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, target.WheelSteps);
         var frames = app.Film(() => content, TimeSpan.FromSeconds(3), observe: () => DescribePlace(overlay));
         LogActivity("after scrolling");
         LogPlacements("while scrolling", start);

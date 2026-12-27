@@ -59,6 +59,14 @@ internal static class NativeMethods
         return new NativeRect(rect.Left + line, rect.Top + line, rect.Right - line, rect.Bottom - line);
     }
 
+    /// <summary>Lets a window of this program appear and disappear at once, whatever the settings of Windows are.</summary>
+    public static void DisableTransitions(nint window)
+    {
+        const int transitionsForceDisabled = 3;
+        var disabled = 1;
+        Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(window, transitionsForceDisabled, ref disabled, sizeof(int)));
+    }
+
     /// <summary>Puts the window above all others once, without keeping it there.</summary>
     public static void Raise(nint window)
     {
@@ -303,6 +311,9 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsWindow(nint window);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

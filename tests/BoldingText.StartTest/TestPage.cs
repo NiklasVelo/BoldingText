@@ -40,7 +40,11 @@ internal static class TestPage
     public static string WriteTextFile(string folder)
     {
         var path = Path.Combine(folder, "harbour.txt");
-        File.WriteAllLines(path, Enumerable.Range(0, 400).Select(i => Sentences[i % Sentences.Length]), new UTF8Encoding(true));
+
+        // In no fixed order, but always the same. If they took turns, scrolling by as many lines as there are sentences would
+        // lead to the same picture, and nobody could tell whether the emphasis has moved along.
+        var random = new Random(1);
+        File.WriteAllLines(path, Enumerable.Range(0, 400).Select(_ => Sentences[random.Next(Sentences.Length)]), new UTF8Encoding(true));
         return path;
     }
 
@@ -50,9 +54,11 @@ internal static class TestPage
         var path = Path.Combine(folder, "harbour.html");
         File.WriteAllText(path, $$"""
             <!DOCTYPE html>
-            <html lang="en">
+            <html lang="en" translate="no">
             <head>
             <meta charset="utf-8">
+            <!-- Otherwise a browser in another language covers the page with an offer to translate it. -->
+            <meta name="google" content="notranslate">
             <title>The harbour</title>
             <style>
               body { font: 16px/1.5 "Segoe UI", sans-serif; background: #ffffff; color: #1a1a1a; margin: 16px 24px; }
