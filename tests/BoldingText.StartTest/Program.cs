@@ -11,6 +11,8 @@ using static BoldingText.StartTest.NativeMethods;
 // missing program is a failure that starts with "GAP".
 // With "--annotate", it sums up the log of such a run as annotations for GitHub instead. That is a separate step, so
 // that it also works after a crash.
+// On a computer that somebody uses, the third argument has to name a copy of the classic Notepad outside of the Windows
+// folder. Otherwise Windows starts its new Notepad, which opens the unsaved texts of that person again.
 // The settings of the app are set aside before and put back afterwards.
 // Exit codes: 0 = passed, 1 = failed, 2 = time limit reached, 64 = wrong arguments.
 
@@ -36,9 +38,9 @@ if (args is ["--annotate", var folder])
     return 0;
 }
 
-if (args.Length != 2 || !File.Exists(args[0]))
+if (args.Length is not (2 or 3) || !File.Exists(args[0]) || (args.Length == 3 && !File.Exists(args[2])))
 {
-    Console.Error.WriteLine("Usage: BoldingText.StartTest <path of BoldingText.exe> <output folder>");
+    Console.Error.WriteLine("Usage: BoldingText.StartTest <path of BoldingText.exe> <output folder> [<path of notepad.exe>]");
     Console.Error.WriteLine("   or: BoldingText.StartTest --annotate <output folder of an earlier run>");
     return 64;
 }
@@ -101,7 +103,7 @@ try
         "moving picture",
         () => SwitchOffAfter(app, () => new RecognitionTest(app, output, log).RunMoving()),
         app.RecordFailure);
-    TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), log), TestNotepad);
+    TestProgram(app, "notepad", () => TargetProgram.StartNotepad(TestPage.WriteTextFile(work), args.ElementAtOrDefault(2), log), TestNotepad);
     TestProgram(app, "edge", () => TargetProgram.StartEdge(TestPage.WriteWebPage(work), Path.Combine(work, "profile"), log), TestEdge);
     Part("closing", () =>
     {

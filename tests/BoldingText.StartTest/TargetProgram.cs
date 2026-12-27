@@ -47,9 +47,12 @@ internal sealed class TargetProgram : IDisposable
         }
     }
 
-    public static TargetProgram StartNotepad(string file, Log log)
+    /// <param name="file">The text file to open.</param>
+    /// <param name="copy">Another Notepad than the one of Windows; null for that one.</param>
+    /// <param name="log">For the version.</param>
+    public static TargetProgram StartNotepad(string file, string? copy, Log log)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+        var path = copy ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
         return File.Exists(path)
             ? Start(new ProcessStartInfo(path) { ArgumentList = { file } }, "Notepad", Path.GetFileNameWithoutExtension(file), log)
             : throw new StartTestException("GAP: this computer has no Notepad, so nothing was tested with it.");
