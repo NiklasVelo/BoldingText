@@ -63,7 +63,7 @@ public static class WordFollower
             return new FollowResult(words, 0, []);
         }
 
-        var moved = new Dictionary<int, ShownWord>();
+        var moved = new Dictionary<int, (ShownWord Word, int X, int Y)>();
         for (var round = 0; round < MaximumMoves && lost.Count > 1; round++)
         {
             if (FindMove([.. lost.Select(i => words[i])], now) is not { } move)
@@ -76,7 +76,7 @@ public static class WordFollower
                 var word = words[i] with { X = words[i].X + move.X, Y = words[i].Y + move.Y };
                 if (word.Print.Matches(now, word.X, word.Y) && !covered.Any(area => !area.Intersect(word.Area).IsEmpty))
                 {
-                    moved[i] = word;
+                    moved[i] = (word, move.X, move.Y);
                 }
             }
 
@@ -93,21 +93,33 @@ public static class WordFollower
         }
 
         // A word can only go where no other one stands.
-        var places = new WordPlaces(words.Where((_, i) => stays[i]));
-        var count = 0;
-        var result = new List<ShownWord>(words.Count);
-        var gone = new List<PixelRect>();
+        var standing = new Dictionary<ShownWord, int>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < words.Count; i++)
         {
             if (stays[i])
             {
-                result.Add(words[i]);
+                standing[words[i]] = i;
             }
-            else if (moved.TryGetValue(i, out var word) && places.FindAt(word.Area).Count == 0)
+        }
+
+        var places = new WordPlaces(standing.Keys);
+        var arrived = new Dictionary<int, ShownWord>();
+        foreach (var (i, (word, x, y)) in moved)
+        {
+            MakeWay(i, word, x, y);
+        }
+
+        var result = new List<ShownWord>(words.Count);
+        var gone = new List<PixelRect>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (arrived.TryGetValue(i, out var word))
             {
-                places.Add(word);
                 result.Add(word);
-                count++;
+            }
+            else if (stays[i])
+            {
+                result.Add(words[i]);
             }
             else
             {
@@ -115,7 +127,40 @@ public static class WordFollower
             }
         }
 
-        return new FollowResult(result, count, gone);
+        return new FollowResult(result, arrived.Count, gone);
+
+        // If the same text stands in several lines, a word can seem to have stayed although the page was scrolled: another
+        // line with this text has come to its place. Then it has gone on as well, and leaves its place to the other.
+        bool MakeWay(int i, ShownWord word, int x, int y)
+        {
+            var others = places.FindAt(word.Area);
+            foreach (var other in others)
+            {
+                if (!standing.TryGetValue(other, out var j))
+                {
+                    return false;
+                }
+
+                var next = other with { X = other.X + x, Y = other.Y + y };
+                if (!next.Print.Matches(now, next.X, next.Y) || covered.Any(area => !area.Intersect(next.Area).IsEmpty))
+                {
+                    return false;
+                }
+
+                standing.Remove(other);
+                places.Remove(other);
+                if (!MakeWay(j, next, x, y))
+                {
+                    standing[other] = j;
+                    places.Add(other);
+                    return false;
+                }
+            }
+
+            places.Add(word);
+            arrived[i] = word;
+            return true;
+        }
     }
 
     /// <summary>
@@ -231,6 +276,14 @@ public static class WordFollower
                 }
 
                 words.Add(word);
+            }
+        }
+
+        public void Remove(ShownWord word)
+        {
+            foreach (var row in GetRows(word.Area))
+            {
+                _rows[row].RemoveAll(other => ReferenceEquals(other, word));
             }
         }
 

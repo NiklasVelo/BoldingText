@@ -187,6 +187,36 @@ public class WordFollowerTests
     }
 
     [Fact]
+    public void Lines_with_the_same_text_all_keep_their_emphasis_when_scrolled()
+    {
+        // As in a list or a log. After scrolling by two lines, the third and the fifth show the same text as before, and the
+        // first needs the words that seem to have stayed in the third.
+        int[] order = [3, 4, 0, 1, 0, 2, 0, 5];
+        Canvas Repeat(int scrolled)
+        {
+            var canvas = NewPage();
+            for (var i = 0; i < order.Length; i++)
+            {
+                if (10 + ((i - scrolled) * LineHeight) is > 0 and var top)
+                {
+                    canvas.Draw(Lines[order[i]], 20, top, Black, 0);
+                }
+            }
+
+            return canvas;
+        }
+
+        var words = Read(Repeat(0).ToImage(), true, i => i < order.Length ? (10 + (i * LineHeight), Lines[order[i]]) : null);
+        var now = Repeat(2).ToImage();
+        var result = WordFollower.Follow(words, now, []);
+
+        Assert.All(result.Words, word => Assert.True(word.Print.Matches(now, word.X, word.Y)));
+        Assert.Equal(CountWords(order.Skip(2).Select(i => Lines[i])), result.Words.Count);
+        Assert.Equal(6, result.Words.Select(word => word.Area.Top).Distinct().Count());
+        Assert.Equal(CountWords(order.Take(2).Select(i => Lines[i])), result.Gone.Count);
+    }
+
+    [Fact]
     public void Text_that_rests_keeps_its_emphasis_while_everything_behind_it_moves()
     {
         ScreenImage Frame(int seed)

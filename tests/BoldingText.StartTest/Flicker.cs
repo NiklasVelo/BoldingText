@@ -69,6 +69,11 @@ internal static class Flicker
             $"Measured: {when}, the emphasis was incomplete in {incomplete} of {judged} pictures ({frames.Count} taken in {frames[^1].Time.TotalMilliseconds:0} ms), for at most {longest.TotalMilliseconds:0} ms at a time; lowest share {lowest:P0}; the first picture with the text in its final place was taken after {(first ?? TimeSpan.Zero).TotalMilliseconds:0} ms."));
         if (moments.Count > 0)
         {
+            if (limit is not null)
+            {
+                AppDriver.Save(frames[worst].Picture, Path.Combine(outputFolder, $"{name}-gap.png"));
+            }
+
             log.Write($"Measured: {when}, incomplete: {string.Join(", ", moments.Take(12))}{(moments.Count > 12 ? ", ..." : string.Empty)}.");
         }
 
@@ -84,7 +89,6 @@ internal static class Flicker
 
         if (longest > allowed)
         {
-            AppDriver.Save(frames[worst].Picture, Path.Combine(outputFolder, $"{name}-gap.png"));
             throw new StartTestException(FormattableString.Invariant(
                 $"Expected: {when}, the emphasis is missing for at most {allowed.TotalMilliseconds:0} ms at a time. Actual: {longest.TotalMilliseconds:0} ms."));
         }

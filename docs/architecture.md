@@ -61,7 +61,8 @@ for **each word on its own**:
    because only the added strokes are drawn. The blinking text cursor does not count, neither when it appears nor when it
    stood beside the word while that was read.
 2. *It has moved:* if several words are missing, their distance is looked for, up, down and sideways. All words found there
-   take their emphasis along. This covers scrolling, and also a new line that pushes the rest down.
+   take their emphasis along. This covers scrolling, and also a new line that pushes the rest down. If lines with the same
+   text follow each other, as in a list, words can seem to have stayed; they make way for those that come to their place.
 3. *It is gone:* only this emphasis disappears, with the next picture.
 
 A single picture can be misleading: a program is just painting its window anew, or a page is caught on its way. So
