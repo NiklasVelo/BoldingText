@@ -25,6 +25,13 @@ public readonly record struct PageNode(PageNodeKind Kind, bool IsOffscreen, Pixe
 /// </summary>
 public static class VisibleTextWalk
 {
+    /// <summary>
+    /// Directly after scrolling, browsers still tell the old places, and what has just come into view seems to lie outside.
+    /// So elements at most this far outside are opened too, as a share of the height of the view. Whether their lines can
+    /// be seen turns out when these are asked for their places.
+    /// </summary>
+    private const double Surroundings = 0.5;
+
     /// <param name="root">The page.</param>
     /// <param name="view">The visible area.</param>
     /// <param name="getChildren">Asks the program for everything directly inside an element; one request.</param>
@@ -42,6 +49,8 @@ public static class VisibleTextWalk
         ArgumentNullException.ThrowIfNull(describe);
         ArgumentNullException.ThrowIfNull(check);
         var texts = new List<T>();
+        var margin = view.Height * Surroundings;
+        var near = new PixelRect(view.Left, view.Top - margin, view.Width, view.Height + (2 * margin));
         var open = new Stack<(T Element, PageNodeKind Kind)>();
         open.Push((root, PageNodeKind.Container));
         while (open.TryPop(out var next))
@@ -64,8 +73,9 @@ public static class VisibleTextWalk
             {
                 var node = describe(children[i]);
 
-                // Without a place, only the program's own answer counts.
-                if (node.IsOffscreen || (!node.Bounds.IsEmpty && node.Bounds.Intersect(view).IsEmpty))
+                // Without a place, only the program's own answer counts. In view, it means that something else hides it.
+                var isInView = node.Bounds.IsEmpty || !node.Bounds.Intersect(view).IsEmpty;
+                if (isInView ? node.IsOffscreen : node.Bounds.Intersect(near).IsEmpty)
                 {
                     continue;
                 }

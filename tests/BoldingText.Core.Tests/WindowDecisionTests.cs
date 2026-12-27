@@ -227,7 +227,28 @@ public class PacingTests
         Assert.True(Pacing.IsReadingDue(Moving, 2 * Second, 0.1 * Second, isFront: true));
         Assert.False(Pacing.IsReadingDue(Moving, 2 * Second, Second, isFront: true));
         Assert.False(Pacing.IsReadingDue(default, 100 * Second, default, isFront: true));
+
+        // Somebody waits for the window in front, so it does not take as long as the last reading.
+        Assert.True(Pacing.IsReadingDue(Resting, 0.3 * Second, Second, isFront: true));
+        Assert.False(Pacing.IsReadingDue(Resting, 0.6 * Second, Second, isFront: false));
     }
+
+    [Fact]
+    public void Does_not_read_while_words_move_unless_that_goes_on_for_long()
+    {
+        Assert.False(Pacing.IsReadingDue(Resting, 100 * Second, default, isFront: true, movingFor: 0.2 * Second));
+        Assert.False(Pacing.IsReadingDue(Moving, 100 * Second, default, isFront: true, movingFor: 0.2 * Second));
+        Assert.True(Pacing.IsReadingDue(Moving, 100 * Second, default, isFront: true, movingFor: 2 * Second));
+        Assert.False(Pacing.IsReadingDue(default, 100 * Second, default, isFront: true, movingFor: 2 * Second));
+    }
+
+    [Theory]
+    [InlineData(188, 183, 0, true)] // Directly after scrolling.
+    [InlineData(188, 183, 3, false)] // It does not get better.
+    [InlineData(188, 10, 0, false)] // A few words are never found.
+    [InlineData(4, 4, 0, false)]
+    public void Repeats_a_reading_at_a_bad_moment_a_few_times(int total, int notFound, int repeats, bool expected) =>
+        Assert.Equal(expected, Pacing.ShouldRepeat(total, notFound, repeats));
 }
 
 public class ProductInfoTests

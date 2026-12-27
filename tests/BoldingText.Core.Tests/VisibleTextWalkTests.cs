@@ -33,9 +33,9 @@ public class VisibleTextWalkTests
 
         var found = Collect(page);
 
-        // The paragraphs at 1000 to 1500; one request for the page, and two for each of them.
-        Assert.Equal(["t10", "t11", "t12", "t13", "t14", "t15"], Names(found));
-        Assert.Equal(13, _requests);
+        // The paragraphs at 1000 to 1500 and three on each side; one request for the page, and two for each of them.
+        Assert.Equal(Enumerable.Range(7, 12).Select(i => $"t{i}"), Names(found));
+        Assert.Equal(25, _requests);
     }
 
     [Fact]
@@ -61,13 +61,21 @@ public class VisibleTextWalkTests
         // Containers without a place of their own can have visible content.
         var found = Collect(
             Text("hidden", 1000) with { IsOffscreen = true },
-            Text("above", 900),
+            Text("far above", 600),
+            Text("far below", 1950),
             new Item("no place", PageNodeKind.Container, default, [Text("inside", 1000)]),
             Group("empty", 1000),
             new Item("not only text", PageNodeKind.Text, new PixelRect(10, 1100, 700, 60), [Text("part", 1100)]));
 
         Assert.Equal(["inside", "part"], Names(found));
     }
+
+    [Fact]
+    public void Finds_what_has_just_been_scrolled_into_view_although_its_old_place_is_told() => Assert.Equal(
+        ["last line", "new"],
+        Names(Collect(
+            Text("last line", 1500),
+            Group("paragraph", 1650, Text("new", 1650) with { IsOffscreen = true }) with { IsOffscreen = true })));
 
     [Fact]
     public void Ends_when_the_time_is_over() => Assert.Throws<TimeoutException>(() => VisibleTextWalk.Collect(

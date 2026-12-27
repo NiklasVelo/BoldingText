@@ -53,7 +53,7 @@ together on Windows.
 Two things happen side by side for each window. This is what keeps the emphasis from blinking.
 
 **Looking** (`PageOverlay.Look`) takes a picture of the window every 30 to 60 ms while something happens in the window in
-front, every 200 ms at rest, and every 400 ms for other windows. It asks the program nothing. `WordFollower` then decides
+front, every 200 ms at rest until the next input, and every 400 ms for other windows. It asks the program nothing. `WordFollower` then decides
 for **each word on its own**:
 
 1. *It is unchanged:* its emphasis stays. `WordPrint` compares the strokes of the letters with the picture in which the word
@@ -80,8 +80,18 @@ shown and still right stays the same object and is not even drawn again.
 
 `ChangeMap` says when to read. It remembers in squares of 16 pixels which content has been read, several per square. So a
 blinking cursor or a button that lights up is read once and not every time. New content is read as soon as it has rested for
-100 ms, at most as often as the last reading took. What never rests, such as a film, leads to a reading only every 1.5 s or
-less often.
+100 ms; in the window in front, the next reading waits for as long as the last one took, but at most 0.25 s. What never
+rests, such as a film, leads to a reading only every 1.5 s or less often.
+
+**Reading after scrolling** has rules of its own, because browsers tell the old places of their text for some tenths of a
+second:
+
+- While words move, no reading begins, unless that goes on for more than 1.5 s. One that began before is given up.
+- Before anything is asked about fonts, `PlaceCheck` compares the lines with the emphasised words, which have moved along
+  already. If they do not fit, the lines are asked for again, for at most 0.6 s.
+- `VisibleTextWalk` also opens elements up to half a window outside of the view: they may have come into view already.
+- Lines whose words all have their emphasis are not asked about any further. That leaves only the new ones.
+- If many words are not in their place nevertheless, the reading does not count and is repeated at once, up to three times.
 
 After a change of the settings, the old emphasis stays until everything has been read again, and is replaced in one step.
 
@@ -106,7 +116,7 @@ has to be hidden. This has two consequences:
 2. **Read** (`PageReader`, `UiaPage`). Per line, there is one request for the place and one for the text. Fonts are asked for
    all lines at once and split up only where they differ (`LookResolver`).
    - **Browsers based on Chromium** are asked for the elements in view, level by level (`VisibleTextWalk`). Whatever lies
-     outside the view is not opened. Each text found is then split into its lines. The browser also reports the end of the
+     well outside the view is not opened. Each text found is then split into its lines. The browser also reports the end of the
      line before, one pixel wide, and nothing for lines out of view; `LinePlace` tells such remnants from lines.
    - **Other programs** are asked for their visible text ranges.
 3. **Take a picture** (`ScreenCapture`), once before the first question and once after the last. Words that do not look the
@@ -203,6 +213,9 @@ The parts, all of which run even if one fails:
 - **Closing:** without its window the app goes on, a second start shows the settings again, and "Quit" ends it with exit
   code 0.
 
+On a computer that somebody uses, name a copy of the classic Notepad outside of the Windows folder as the third argument.
+Otherwise Windows starts its new Notepad, which opens the unsaved texts of that person again.
+
 A film takes its pictures as fast as that is possible, some ten a second. `Picture.MeasureEmphasis` tells for each how much
 of the expected emphasis is there. Pictures that show other text, such as a page on its way, are counted but not judged. How
 long the gaps were is in the log in any case. While something changes elsewhere and while scrolling, the log also tells where
@@ -227,7 +240,7 @@ on the page of the run, which needs no login (`LogReport`). It works from the lo
 crashed, ran out of time or never started.
 
 The app itself tells how it goes: the chosen element, the time per kind of request, how long looking takes, how many words
-have moved, gone, come back or changed on the screen, the places of covering windows, how each font was chosen or why it was rejected, and the first word
+have moved, gone, come back or changed on the screen, when that was and how each reading went, the places of covering windows, how each font was chosen or why it was rejected, and the first word
 it did not find. This is the help text of its
 status line, so the start test can read it without a test mode.
 

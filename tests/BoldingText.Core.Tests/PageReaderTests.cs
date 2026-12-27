@@ -116,6 +116,34 @@ public class PageReaderTests
         Assert.All(all, item => Assert.DoesNotContain("confidential", item.ToString(), StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Reads_the_lines_again_while_their_places_are_out_of_date()
+    {
+        var page = new FakePage("one", "two");
+        var asked = 0;
+        var content = PageReader.Read(page, Plenty, lines =>
+        {
+            Assert.Equal(["one", "two"], lines.Select(line => line.Text));
+            return ++asked < 3;
+        });
+
+        Assert.Equal(2, content!.Runs.Count);
+        Assert.Equal(3, page.Calls.Count(call => call == "GetVisibleLines"));
+        Assert.Single(page.Calls, call => call.StartsWith("GetLook", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Asks_nothing_more_about_known_lines()
+    {
+        var page = new FakePage("one", "two", "three");
+        var content = PageReader.Read(page, Plenty, isKnown: (text, _) => text != "three");
+        Assert.Equal("three", Assert.Single(content!.Runs).Text);
+        Assert.Contains("GetLook 2 2", page.Calls);
+
+        // If all are known, there is text nevertheless.
+        Assert.Empty(PageReader.Read(new FakePage("one"), Plenty, isKnown: (_, _) => true)!.Runs);
+    }
+
     private sealed class FakePage(params string[] lines) : IPageSource
     {
         private static readonly ReportedLook Look = new("Font", 12, 400, false, false, default);

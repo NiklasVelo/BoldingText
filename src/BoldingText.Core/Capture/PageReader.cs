@@ -11,8 +11,17 @@ public static class PageReader
     /// <summary>Reads the visible text.</summary>
     /// <param name="page">The page.</param>
     /// <param name="budget">Limits the time.</param>
+    /// <param name="isOutdated">
+    /// Asked with the lines and their places, before anything more is asked about them. As long as it says yes, they are read
+    /// again. It has to give up by itself.
+    /// </param>
+    /// <param name="isKnown">Tells for which lines nothing more has to be asked. They are left out of the result.</param>
     /// <returns>Null if there is no text in view.</returns>
-    public static PageContent? Read(IPageSource page, ReadBudget budget)
+    public static PageContent? Read(
+        IPageSource page,
+        ReadBudget budget,
+        Func<IReadOnlyList<(string Text, PixelRect Bounds)>, bool>? isOutdated = null,
+        Func<string, PixelRect, bool>? isKnown = null)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(budget);
@@ -24,6 +33,25 @@ public static class PageReader
         }
 
         var leftOut = new List<string>();
+        var lines = ReadLines(page, bounds, budget, leftOut);
+        while (isOutdated is not null && isOutdated([.. lines.Select(line => (line.Text, line.Bounds))]))
+        {
+            leftOut.Clear();
+            lines = ReadLines(page, bounds, budget, leftOut);
+        }
+
+        if (lines.TrueForAll(line => string.IsNullOrWhiteSpace(line.Text)))
+        {
+            return null;
+        }
+
+        lines.RemoveAll(line => isKnown?.Invoke(line.Text, line.Bounds) == true);
+        return new PageContent(bounds, FindRuns(page, lines, budget), leftOut);
+    }
+
+    private static List<(IPageLine Line, string Text, PixelRect Bounds)> ReadLines(
+        IPageSource page, PixelRect bounds, ReadBudget budget, List<string> leftOut)
+    {
         var lines = new List<(IPageLine Line, string Text, PixelRect Bounds)>();
         foreach (var line in page.GetVisibleLines().Take(MaximumLines))
         {
@@ -46,9 +74,7 @@ public static class PageReader
             }
         }
 
-        return lines.TrueForAll(line => string.IsNullOrWhiteSpace(line.Text))
-            ? null
-            : new PageContent(bounds, FindRuns(page, lines, budget), leftOut);
+        return lines;
     }
 
     private static List<TextRun> FindRuns(

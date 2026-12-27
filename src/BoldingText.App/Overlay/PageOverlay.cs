@@ -48,6 +48,14 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>Menus fade out: they can still be seen when Windows says that they are gone.</summary>
     private static readonly TimeSpan FadeTime = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>Time for a browser to tell the new places after scrolling, and how often it is asked meanwhile.</summary>
+    private static readonly TimeSpan CatchUpTime = TimeSpan.FromMilliseconds(600);
+
+    private static readonly TimeSpan CatchUpInterval = TimeSpan.FromMilliseconds(25);
+
+    /// <summary>If words have not moved or changed for this long, they rest.</summary>
+    private static readonly TimeSpan PauseTime = TimeSpan.FromMilliseconds(100);
+
     /// <summary>Lines at the edge of a part of the picture would be cut.</summary>
     private const double LineMargin = 40;
 
@@ -86,13 +94,25 @@ internal sealed class PageOverlay : IDisposable
     private bool _isReading;
     private bool _disposed;
     private TimeSpan _nextLook;
+
+    /// <summary>The next look as decided after the last one, if nothing has put it off since.</summary>
+    private TimeSpan _calmLook;
+    private TimeSpan _lookedAt;
+    private TimeSpan _busy;
     private TimeSpan _lastChange;
+    private TimeSpan _changingSince;
     private TimeSpan _lastReading;
     private TimeSpan _readingTime;
 
     // About the way to the text.
     private Task? _hanging;
     private bool _recognizes;
+
+    /// <summary>Ends the present question to the program if it began while the text was at rest.</summary>
+    private CancellationTokenSource? _restReading;
+
+    /// <summary>How many readings in a row came at a bad moment.</summary>
+    private int _repeats;
     private TimeSpan? _missingSince = TimeSpan.Zero;
     private TimeSpan? _retryAt = TimeSpan.Zero;
     private TimeSpan _searchAt;
@@ -119,6 +139,9 @@ internal sealed class PageOverlay : IDisposable
     // Used on the worker only.
     private UiaPage? _page;
     private string _title = string.Empty;
+
+    /// <summary>What came of the last reading if not a single word was in its place; otherwise null.</summary>
+    private volatile LayoutReport? _notMatched;
 
     /// <param name="window">The window.</param>
     /// <param name="settings">Length and weight of the emphasis.</param>
@@ -246,6 +269,12 @@ internal sealed class PageOverlay : IDisposable
         }
 
         _isFront = isFront;
+        if (isFront && _nextLook == _calmLook && sinceInput < now - _lookedAt)
+        {
+            // Somebody has just scrolled or typed. How long to wait was decided before that.
+            _nextLook = Min(_nextLook, _lookedAt + Pacing.RestAfterLook(_busy, isFront, now - _lastChange, sinceInput));
+        }
+
         var target = windows.FirstOrDefault(window => window.Handle == Window);
         if (target.Handle != Window)
         {
@@ -388,7 +417,8 @@ internal sealed class PageOverlay : IDisposable
                 () => Look(words, before, reading, replaceAll, readable), isUrgent: _isFront);
             var now = _clock.Elapsed;
             var busy = _isFront && look is not null ? now - started - look.Waited : now - started;
-            _nextLook = Max(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, now - _lastChange, sinceInput));
+            _nextLook = _calmLook = Max(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, now - _lastChange, sinceInput));
+            (_lookedAt, _busy) = (now, busy);
             if (_disposed || look is null)
             {
                 return;
@@ -422,7 +452,14 @@ internal sealed class PageOverlay : IDisposable
 
             if (look.HasChanged)
             {
+                _changingSince = MovingFor(now) > TimeSpan.Zero ? _changingSince : now;
                 _lastChange = now;
+                if (look.Moved > 0 && _restReading is { } outdated)
+                {
+                    // It began while everything was at rest. Its places are out of date, and it would hold up the next one.
+                    outdated.Cancel();
+                }
+
                 _nextLook = Min(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, TimeSpan.Zero, sinceInput));
             }
 
@@ -488,7 +525,11 @@ internal sealed class PageOverlay : IDisposable
                 _memory.Clear();
             }
 
-            _map.MarkRead(reading.Picture, reading.Area);
+            if (!reading.IsRepeated)
+            {
+                _map.MarkRead(reading.Picture, reading.Area);
+            }
+
             Forget(read.Gone);
             _memory.Add(
                 reading.Words.ExceptBy(
@@ -533,18 +574,24 @@ internal sealed class PageOverlay : IDisposable
         {
             var isWhole = reading.Area == reading.Picture.Bounds;
             (_report, _leftOut, _start, _caret) = (report, reading.LeftOut, reading.Start, reading.Caret);
-            _total = isWhole ? report.Total : Math.Max(_total, Shown);
+            _total = isWhole ? report.Total + reading.Known : Math.Max(_total, Shown);
         }
     }
 
+    /// <summary>For how long words have been moving or changing without a pause; zero if they rest.</summary>
+    private TimeSpan MovingFor(TimeSpan now) => _lastChange > TimeSpan.Zero && now - _lastChange < PauseTime
+        ? now - _changingSince + TimeSpan.FromTicks(1)
+        : TimeSpan.Zero;
+
     private bool IsReadingDue(TimeSpan now)
     {
+        var movingFor = MovingFor(now);
         if (_retryAt is { } retry)
         {
-            return now >= retry;
+            return now >= retry && (movingFor == TimeSpan.Zero || movingFor > ReadLimit);
         }
 
-        return Pacing.IsReadingDue(_unread, now - _lastReading, _readingTime, _isFront);
+        return Pacing.IsReadingDue(_unread, now - _lastReading, _readingTime, _isFront, movingFor);
     }
 
     private async void ReadAsync()
@@ -587,18 +634,30 @@ internal sealed class PageOverlay : IDisposable
 
             _readingTime = _clock.Elapsed - started;
             Remember(_changes, 40, FormattableString.Invariant(
-                $"{Milliseconds(Stopwatch.GetTimestamp()):0} read for {_readingTime.TotalMilliseconds:0} ms: {outcome} {reading?.Report?.Shown ?? 0} of {reading?.Report?.Total ?? 0} words"));
+                $"{Milliseconds(Stopwatch.GetTimestamp()):0} read for {_readingTime.TotalMilliseconds:0} ms: {outcome} {reading?.Report?.Shown ?? 0} of {reading?.Report?.Total ?? 0} words, {reading?.Known ?? 0} known"));
             _lastReading = _clock.Elapsed;
             HasRead |= reading is not null || _recognizes;
             _reading = reading;
             if (reading is null && !_recognizes)
             {
-                (_searchAt, _retryAt) = (TimeSpan.Zero, _clock.Elapsed + SearchInterval);
+                var wait = outcome == TextSearchOutcome.Found ? PauseTime : SearchInterval;
+                (_searchAt, _retryAt) = (TimeSpan.Zero, _clock.Elapsed + wait);
             }
             else if (reading is null)
             {
                 // Nothing to read, or not on this computer. The next change is a reason to try again, not too soon.
                 _retryAt = _clock.Elapsed + SearchAgainInterval;
+            }
+
+            // The words that were not found may have been on their way.
+            var report = _notMatched ?? reading?.Report;
+            var isRepeated = outcome is TextSearchOutcome.Found or TextSearchOutcome.NotMatched && !_recognizes && report is not null
+                && Pacing.ShouldRepeat(report.Total, report[SkipReason.Place] + (reading?.Unsteady.Count ?? 0), _repeats);
+            _repeats = isRepeated ? _repeats + 1 : 0;
+            if (isRepeated)
+            {
+                _retryAt = _clock.Elapsed + CatchUpInterval;
+                _reading = reading is null ? null : reading with { IsRepeated = true };
             }
 
             if (_settings != settings)
@@ -636,23 +695,41 @@ internal sealed class PageOverlay : IDisposable
 
         var isBrowser = RecognitionDecision.PreparesLate(_class);
         var acceptFields = !isBrowser || started - (_missingSince ?? TimeSpan.Zero) >= RecognitionDecision.BrowserFieldDelay;
-        var asking = _worker.RunAsync(() => Ask(settings, acceptFields, times));
-        if (await Task.WhenAny(asking, Task.Delay(AnswerLimit, _closing.Token)) != asking)
+        using var interruption = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        var token = interruption.Token;
+        _restReading = MovingFor(started) == TimeSpan.Zero && settings == _shownSettings ? interruption : null;
+        try
         {
-            _closing.Token.ThrowIfCancellationRequested();
-            _hanging = asking;
-            return (null, TextSearchOutcome.Failed);
-        }
+            // After a change of the settings, everything has to be read again.
+            var skipsKnown = settings == _shownSettings;
+            var asking = _worker.RunAsync(() => Ask(settings, acceptFields, skipsKnown, times, token));
+            if (await Task.WhenAny(asking, Task.Delay(AnswerLimit, _closing.Token)) != asking)
+            {
+                _closing.Token.ThrowIfCancellationRequested();
+                _hanging = asking;
+                return (null, TextSearchOutcome.Failed);
+            }
 
-        return await asking;
+            return await asking;
+        }
+        catch (OperationCanceledException) when (!_closing.IsCancellationRequested)
+        {
+            // The text is there, so it is only a matter of trying again.
+            return (null, TextSearchOutcome.Found);
+        }
+        finally
+        {
+            _restReading = null;
+        }
     }
 
     /// <summary>Runs on the worker of this window.</summary>
     private (Reading? Reading, TextSearchOutcome Outcome) Ask(
-        AppSettings settings, bool acceptFields, RequestTimes times)
+        AppSettings settings, bool acceptFields, bool skipsKnown, RequestTimes times, CancellationToken token)
     {
         try
         {
+            _notMatched = null;
             var title = NativeMethods.GetTitle(Window);
             if (title != _title)
             {
@@ -669,9 +746,10 @@ internal sealed class PageOverlay : IDisposable
 
             _page.Times = times;
             var before = ScreenCapture.TakeWindow(Window);
-            var budget = new ReadBudget(ReadLimit, () => _clock.Elapsed, _closing.Token);
+            var budget = new ReadBudget(ReadLimit, () => _clock.Elapsed, token);
             _page.Budget = budget;
-            var found = PageReader.Read(_page, budget);
+            var (begin, known) = (_clock.Elapsed, 0);
+            var found = PageReader.Read(_page, budget, IsOutdated, skipsKnown ? IsKnown : null);
             if (found is null)
             {
                 _page = null;
@@ -694,8 +772,9 @@ internal sealed class PageOverlay : IDisposable
             var renderer = new PageRenderer(FontWeight.FromOpenTypeWeight(settings.Weight));
             var scene = times.Measure("matching", () => PageLayout.Arrange(
                 content, image, covered, caret, NativeMethods.GetScale(Window), settings.Emphasis, renderer));
-            if (scene.Report is { Shown: 0, Total: > 5 })
+            if (known == 0 && scene.Report is { Shown: 0, Total: > 5 })
             {
+                _notMatched = scene.Report;
                 _page = null;
                 return (null, TextSearchOutcome.NotMatched);
             }
@@ -716,8 +795,32 @@ internal sealed class PageOverlay : IDisposable
                     LeftOut = content.LeftOut,
                     Start = scene.DescribeStart(),
                     Caret = caret,
+                    Known = known,
                 },
                 TextSearchOutcome.Found);
+
+            bool IsKnown(string text, PixelRect place)
+            {
+                var count = NativeMethods.GetBounds(Window) is { } corner
+                    ? PlaceCheck.CountKnown(
+                        text, place.Offset(-corner.Left, -corner.Top), Volatile.Read(ref _words), settings.Emphasis)
+                    : 0;
+                known += count;
+                return count > 0;
+            }
+
+            bool IsOutdated(IReadOnlyList<(string Text, PixelRect Bounds)> lines)
+            {
+                if (_clock.Elapsed - begin > CatchUpTime || NativeMethods.GetBounds(Window) is not { } corner
+                    || !PlaceCheck.IsOutdated(
+                        [.. lines.Select(line => (line.Text, line.Bounds.Offset(-corner.Left, -corner.Top)))], Volatile.Read(ref _words)))
+                {
+                    return false;
+                }
+
+                Thread.Sleep(CatchUpInterval);
+                return true;
+            }
         }
 #pragma warning disable CA1031 // Errors come from code of other programs and can be of any kind.
         catch (Exception e) when (e is not OperationCanceledException)
@@ -815,6 +918,12 @@ internal sealed class PageOverlay : IDisposable
         public string Start { get; init; } = string.Empty;
 
         public PixelRect Caret { get; init; }
+
+        /// <summary>Words in lines that were emphasised already and therefore not read again.</summary>
+        public int Known { get; init; }
+
+        /// <summary>Whether it came at a bad moment, so that it is good for what was found, but not for the rest.</summary>
+        public bool IsRepeated { get; init; }
 
         public override string ToString() => $"{nameof(Reading)} ({Words.Count} words)";
     }

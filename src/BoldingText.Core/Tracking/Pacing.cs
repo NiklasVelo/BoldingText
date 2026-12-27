@@ -11,6 +11,12 @@ public static class Pacing
 
     private static readonly TimeSpan CalmAfter = TimeSpan.FromSeconds(1.5);
 
+    /// <summary>Somebody waits for the new lines of the window in front, even if its program is slow.</summary>
+    private static readonly TimeSpan LongestFrontRest = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>So often in a row, a reading that has failed is repeated at once.</summary>
+    private const int MaximumRepeats = 3;
+
     /// <summary>How long to wait after a look at the window.</summary>
     /// <param name="duration">
     /// How long the look kept the computer busy. Waiting for a picture does not count for the window in front, or its emphasis
@@ -33,16 +39,39 @@ public static class Pacing
     /// <param name="sinceReading">Time since the last reading ended.</param>
     /// <param name="duration">How long that took.</param>
     /// <param name="isFront">Whether it is the window in front.</param>
-    public static bool IsReadingDue(UnreadContent unread, TimeSpan sinceReading, TimeSpan duration, bool isFront)
+    /// <param name="movingFor">For how long emphasised words have been moving without a pause; zero if they rest.</param>
+    public static bool IsReadingDue(
+        UnreadContent unread, TimeSpan sinceReading, TimeSpan duration, bool isFront, TimeSpan movingFor = default)
     {
-        if (!unread.Resting.IsEmpty)
+        // Something never rests, such as a film or the background of a game. New text can still stand on it.
+        var seldom = Max(TimeSpan.FromSeconds(isFront ? 1.5 : 6), 4 * duration);
+        if (movingFor > TimeSpan.Zero)
         {
-            return sinceReading >= Max(TimeSpan.FromMilliseconds(isFront ? 60 : 500), duration);
+            // What is read while a page is scrolled does not fit it any more afterwards, and holds up the next reading.
+            return (unread.IsMoving || !unread.Resting.IsEmpty) && movingFor >= seldom && sinceReading >= seldom;
         }
 
-        // Something never rests, such as a film or the background of a game. New text can still stand on it.
-        return unread.IsMoving && sinceReading >= Max(TimeSpan.FromSeconds(isFront ? 1.5 : 6), 4 * duration);
+        if (!unread.Resting.IsEmpty)
+        {
+            return sinceReading >= (isFront
+                ? Max(TimeSpan.FromMilliseconds(60), Min(duration, LongestFrontRest))
+                : Max(TimeSpan.FromMilliseconds(500), duration));
+        }
+
+        return unread.IsMoving && sinceReading >= seldom;
     }
+
+    /// <summary>
+    /// Whether a reading came at a bad moment, so that it does not count and is repeated at once: the program has told its
+    /// text, but much of it does not stand there, as directly after scrolling.
+    /// </summary>
+    /// <param name="total">How many words the program has told.</param>
+    /// <param name="notFound">How many of them were not in their place.</param>
+    /// <param name="repeats">How often this has been so in a row. Some pages can never be read better.</param>
+    public static bool ShouldRepeat(int total, int notFound, int repeats) =>
+        repeats < MaximumRepeats && total > 5 && notFound * 4 > total;
+
+    private static TimeSpan Min(TimeSpan first, TimeSpan second) => first < second ? first : second;
 
     private static TimeSpan Max(TimeSpan first, TimeSpan second) => first > second ? first : second;
 }
