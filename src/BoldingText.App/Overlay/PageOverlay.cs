@@ -105,6 +105,7 @@ internal sealed class PageOverlay : IDisposable
 
     // For the report.
     private readonly Queue<string> _placements = [];
+    private readonly Queue<string> _changes = [];
     private volatile string? _chosen;
     private volatile RequestTimes _times = new();
     private LayoutReport? _report;
@@ -200,6 +201,7 @@ internal sealed class PageOverlay : IDisposable
             $"words back: {_counts.Back}",
             $"overlay put back in place: {_counts.Raised}",
             "overlay placed: " + (_placements.Count == 0 ? "never" : string.Join(", ", _placements)),
+            "changes: " + (_changes.Count == 0 ? "none" : string.Join(", ", _changes)),
             "element: " + (_chosen ?? "none"),
             "text recognition: " + (!_recognizes ? "not used" : _recognition.IsAvailable == false ? "no language pack" : "used"),
             "covering windows: " + (_covered.Count == 0 ? "none" : string.Join(" + ", _covered)),
@@ -299,6 +301,17 @@ internal sealed class PageOverlay : IDisposable
         _worker.Dispose();
     }
 
+    private static double Milliseconds(long timestamp) => timestamp * 1000.0 / Stopwatch.Frequency;
+
+    private static void Remember(Queue<string> entries, int maximum, string entry)
+    {
+        entries.Enqueue(entry);
+        while (entries.Count > maximum)
+        {
+            entries.Dequeue();
+        }
+    }
+
     private static TimeSpan Min(TimeSpan first, TimeSpan second) => first < second ? first : second;
 
     private static TimeSpan Max(TimeSpan first, TimeSpan second) => first > second ? first : second;
@@ -339,12 +352,7 @@ internal sealed class PageOverlay : IDisposable
         _counts.Raised += fault == OrderFault.CouldSink ? 0 : 1;
 
         // The clock of the computer, so that another program can compare it with its own times.
-        _placements.Enqueue(FormattableString.Invariant(
-            $"{Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency:0} {fault}"));
-        while (_placements.Count > 8)
-        {
-            _placements.Dequeue();
-        }
+        Remember(_placements, 8, FormattableString.Invariant($"{Milliseconds(Stopwatch.GetTimestamp()):0} {fault}"));
 
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -418,6 +426,13 @@ internal sealed class PageOverlay : IDisposable
                 _nextLook = Min(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, TimeSpan.Zero, sinceInput));
             }
 
+            if (drawn > 0)
+            {
+                // With the same clock as for the placements. The second time is that of the picture.
+                Remember(_changes, 40, FormattableString.Invariant(
+                    $"{Milliseconds(Stopwatch.GetTimestamp()):0} picture {Milliseconds(look.Taken):0} moved {look.Moved} gone {look.Gone} back {look.Back} shown {look.Words.Count}"));
+            }
+
             if (drawn > 0 || reading is not null)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
@@ -449,7 +464,7 @@ internal sealed class PageOverlay : IDisposable
             return null;
         }
 
-        var time = _clock.Elapsed;
+        var (time, taken) = (_clock.Elapsed, Stopwatch.GetTimestamp());
         IReadOnlyList<PixelRect> covered = AddRecent([.. coveredBefore, .. FindCovered()], time);
         if (before is null || !now.IsSameIn(before, PixelArea.Around(now.Bounds, now)))
         {
@@ -484,7 +499,7 @@ internal sealed class PageOverlay : IDisposable
         }
 
         var unread = _map.FindUnread(time, readable.IsEmpty ? now.Bounds : readable, covered);
-        return new LookResult(result, now, unread, follow.Moved, follow.Gone.Count, follow.Back, follow.HasChanged, waited);
+        return new LookResult(result, now, unread, follow.Moved, follow.Gone.Count, follow.Back, follow.HasChanged, waited, taken);
 
         void Forget(IReadOnlyList<PixelRect> areas)
         {
@@ -571,6 +586,8 @@ internal sealed class PageOverlay : IDisposable
             }
 
             _readingTime = _clock.Elapsed - started;
+            Remember(_changes, 40, FormattableString.Invariant(
+                $"{Milliseconds(Stopwatch.GetTimestamp()):0} read for {_readingTime.TotalMilliseconds:0} ms: {outcome} {reading?.Report?.Shown ?? 0} of {reading?.Report?.Total ?? 0} words"));
             _lastReading = _clock.Elapsed;
             HasRead |= reading is not null || _recognizes;
             _reading = reading;
@@ -810,7 +827,8 @@ internal sealed class PageOverlay : IDisposable
         int Gone,
         int Back,
         bool HasChanged,
-        TimeSpan Waited)
+        TimeSpan Waited,
+        long Taken)
     {
         public override string ToString() => $"{nameof(LookResult)} ({Words.Count} words)";
     }
