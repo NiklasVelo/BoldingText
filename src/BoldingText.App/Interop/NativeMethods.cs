@@ -185,7 +185,7 @@ internal static class NativeMethods
     /// <summary>Whether a window can be seen: not hidden, not minimised, not on another virtual desktop.</summary>
     public static bool IsShown(nint window) => IsWindowVisible(window)
         && !IsIconic(window)
-        && !(DwmGetWindowAttribute(window, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0);
+        && !(DwmGetWindowAttribute(window, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0);
 
     public static bool IsOwn(nint window)
     {
