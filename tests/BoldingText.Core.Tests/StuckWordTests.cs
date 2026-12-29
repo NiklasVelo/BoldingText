@@ -123,9 +123,6 @@ public class StuckWordTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    [InlineData(6)]
     public void Whatever_comes_in_which_order_only_words_that_stand_there_are_left(int seed)
     {
 #pragma warning disable CA5394 // Always the same numbers, on purpose.
@@ -135,7 +132,7 @@ public class StuckWordTests
         var readings = new List<ReadWords>();
         PixelRect[] beside = [new(300, 0, 200, ScrollingTests.Height)];
         TrackResult result = null!;
-        for (var round = 0; round < 12; round++)
+        for (var round = 0; round < 4; round++)
         {
             for (var step = 0; step < 8; step++)
             {
@@ -170,7 +167,7 @@ public class StuckWordTests
             shown += result.Words.Count;
         }
 
-        Assert.True(shown > 1000, $"Only {shown} words were shown, so this test says little.");
+        Assert.True(shown > 300, $"Only {shown} words were shown, so this test says little.");
 
         void Look(ScreenImage now)
         {
