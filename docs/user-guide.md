@@ -68,8 +68,9 @@ On some laptops you also have to hold the **Fn** key to press F9.
 One press is enough for the whole computer. It does not matter which window you are in. New windows follow by themselves.
 The window in front comes first, the others a moment later.
 
-You can type, click and scroll as usual. The bold letters move along. New lines get theirs a moment later. When a word
-changes, only this word looks normal for a moment.
+You can type, click and scroll as usual. While you scroll, the bold letters of that window go away. As soon as the text
+stands still, they come back. New lines get theirs a moment later. When a word changes, only this word looks normal for a
+moment.
 
 If a window has no text, nothing happens there.
 
@@ -154,7 +155,7 @@ You may also notice:
 
 - When you select text, the coloured marking and the cursor can be hidden under a bold word.
 - A word that keeps changing, such as a running clock, loses its bold letters for a moment each time.
-- While you scroll smoothly, the bold letters follow a little behind.
+- With a touchpad, the bold letters can go away a moment later than with a mouse wheel.
 
 **Will it help you?** Nobody can promise that. Individual benefits may vary. Some people like bold beginnings,
 others find them distracting. BoldingText is a reading preference. It is not a medical product.
@@ -184,6 +185,8 @@ Everything stays on your computer.
   the screen is read, too.** Password fields that show only dots give nothing away.
 - All of this is held in memory only. It is never saved and never sent anywhere.
 - If a program does not share its text, Windows recognises it in the picture, on your computer.
+- It notices when you turn the mouse wheel or press a key, so that it can hide the bold letters while you scroll. It never
+  keeps which keys you press.
 - It saves one small file, with your settings: length, weight, the shortcut and whether screenshots show the bold letters.
 - It does not change the other program or your documents.
 

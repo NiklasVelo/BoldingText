@@ -100,6 +100,7 @@ public sealed class WordPrint
         Span<int> added = stackalloc int[Math.Min(Area.Width, 2048)];
         added.Clear();
         var (background, changed, cursor) = (0, 0, -1);
+        var (allStrokes, allLost, others, filled) = (0, 0, 0, 0);
         for (var start = 0; start < Area.Width; start += _segment)
         {
             var (strokes, lost) = (0, 0);
@@ -114,12 +115,23 @@ public sealed class WordPrint
                 for (var row = 0; row < Area.Height; row++)
                 {
                     var i = (row * Area.Width) + column;
-                    if (_kinds[i] == Kind.Other)
+                    if (_kinds[i] == Kind.Other && _needsBackground)
                     {
                         continue;
                     }
 
                     var now = image[Area.Left + x + column, Area.Top + y + row];
+                    if (!_needsBackground && _kinds[i] != Kind.Stroke && _colors[i].DistanceTo(_text) > Tolerance)
+                    {
+                        others++;
+                        filled += now.DistanceTo(_text) <= Tolerance ? 1 : 0;
+                    }
+
+                    if (_kinds[i] == Kind.Other)
+                    {
+                        continue;
+                    }
+
                     var isSame = now.DistanceTo(_colors[i]) <= Tolerance;
                     if (_kinds[i] == Kind.Stroke)
                     {
@@ -144,6 +156,15 @@ public sealed class WordPrint
             {
                 return false;
             }
+
+            (allStrokes, allLost) = (allStrokes + strokes, allLost + lost);
+        }
+
+        // Thin letters have so few strokes that each of them alone could be missing. An area in the colour of the letters has
+        // all of their strokes, but no letter can be seen on it.
+        if (allLost * 2 > allStrokes || (others > 0 && filled * 2 > others))
+        {
+            return false;
         }
 
         // If most of the background is different, something moves behind the word, and a part of that can have its colour.
@@ -290,7 +311,8 @@ public sealed class WordPrint
         }
     }
 
-    private bool IsInside(ScreenImage image, int x, int y) =>
+    /// <summary>Whether the whole place of the word lies in the picture.</summary>
+    internal bool IsInside(ScreenImage image, int x, int y) =>
         Area.Left + x >= image.Left && Area.Top + y >= image.Top
         && Area.Right + x <= image.Left + image.Width && Area.Bottom + y <= image.Top + image.Height;
 

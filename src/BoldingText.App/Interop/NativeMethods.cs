@@ -9,6 +9,7 @@ namespace BoldingText.App.Interop;
 
 internal static class NativeMethods
 {
+    public const int WmInput = 0x00FF;
     public const int WmHotkey = 0x0312;
     public const int WmMouseActivate = 0x0021;
     public const int WmNcHitTest = 0x0084;
@@ -16,8 +17,12 @@ internal static class NativeMethods
     public const int MaNoActivate = 3;
 
     public const uint EventSystemForeground = 0x0003;
+    public const uint EventSystemScrollingStart = 0x0012;
     public const uint EventObjectShow = 0x8002;
     public const uint EventObjectLocationChange = 0x800B;
+
+    /// <summary>The number directly after <see cref="EventObjectLocationChange"/>.</summary>
+    public const uint EventObjectNameChange = 0x800C;
 
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x00000020;
@@ -32,7 +37,22 @@ internal static class NativeMethods
     private const uint GwHwndPrevious = 3;
     private const uint GwOwner = 4;
     private const uint LeftOutOfPictures = 0x11;
+    private const int DwmwaExtendedFrameBounds = 9;
     private const int DwmwaCloaked = 14;
+    private const uint LwaAlpha = 0x02;
+    private const uint GaRoot = 2;
+
+    private const uint RidInput = 0x10000003;
+    private const uint RidevRemove = 0x00000001;
+    private const uint RidevInputSink = 0x00000100;
+    private const ushort GenericDesktop = 1;
+    private const ushort Mouse = 2;
+    private const ushort Keyboard = 6;
+    private const uint RimTypeMouse = 0;
+    private const uint RimTypeKeyboard = 1;
+    private const ushort RiMouseWheel = 0x0400;
+    private const ushort RiMouseHorizontalWheel = 0x0800;
+    private const ushort RiKeyBreak = 0x0001;
 
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
@@ -131,7 +151,7 @@ internal static class NativeMethods
         EnumWindows(
             (window, _) =>
             {
-                if (IsShown(window) && GetBounds(window) is { IsEmpty: false } bounds)
+                if (IsShown(window) && GetVisibleBounds(window) is { IsEmpty: false } bounds)
                 {
                     found.Add(new StackedWindow(window, true, bounds, IsLayer(window), IsTopmost(window)));
                 }
@@ -145,8 +165,10 @@ internal static class NativeMethods
         static bool IsLayer(nint window)
         {
             const long layer = WsExLayered | WsExTransparent;
+            var style = GetWindowLongPtr(window, GwlExStyle);
             return OverlayWindow.IsOverlay(window)
-                || ((GetWindowLongPtr(window, GwlExStyle) & layer) == layer && !IsOwn(window));
+                || ((style & layer) == layer && !IsOwn(window))
+                || ((style & (nint)WsExLayered) != 0 && IsFadedOut(window));
         }
     }
 
@@ -221,6 +243,77 @@ internal static class NativeMethods
     public static PixelRect? GetBounds(nint window) => GetWindowRect(window, out var rect)
         ? new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)
         : null;
+
+    /// <summary>
+    /// The part of a window that people see. Its rectangle also has invisible borders of some pixels at three sides, and what
+    /// lies below them is not covered.
+    /// </summary>
+    private static PixelRect? GetVisibleBounds(nint window)
+    {
+        if (GetBounds(window) is not { } bounds)
+        {
+            return null;
+        }
+
+        var frame = DwmGetWindowAttribute(window, DwmwaExtendedFrameBounds, out NativeRect rect, Marshal.SizeOf<NativeRect>()) == 0
+            ? new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top).Intersect(bounds)
+            : default;
+        return frame.IsEmpty ? bounds : frame;
+    }
+
+    /// <summary>Some programs keep a small window open and only make it fully transparent, as for a hint that has gone.</summary>
+    private static bool IsFadedOut(nint window) =>
+        GetLayeredWindowAttributes(window, out _, out var opacity, out var flags) && (flags & LwaAlpha) != 0 && opacity == 0;
+
+    /// <summary>The place of the mouse pointer on the screen.</summary>
+    public static (int X, int Y)? GetPointer() => GetCursorPos(out var point) ? (point.X, point.Y) : null;
+
+    /// <summary>The window of a program to which a control belongs.</summary>
+    public static nint GetTopLevel(nint window) => GetAncestor(window, GaRoot);
+
+    /// <summary>Has Windows send copies of all mouse and keyboard input to a window. The input itself goes its usual way.</summary>
+    /// <returns>False if Windows does not do that.</returns>
+    public static bool WatchInput(nint window) => RegisterRawInputDevices(
+        [
+            new RawInputDevice { UsagePage = GenericDesktop, Usage = Mouse, Flags = RidevInputSink, Target = window },
+            new RawInputDevice { UsagePage = GenericDesktop, Usage = Keyboard, Flags = RidevInputSink, Target = window },
+        ],
+        2,
+        Marshal.SizeOf<RawInputDevice>());
+
+    public static void StopWatchingInput() => RegisterRawInputDevices(
+        [
+            new RawInputDevice { UsagePage = GenericDesktop, Usage = Mouse, Flags = RidevRemove },
+            new RawInputDevice { UsagePage = GenericDesktop, Usage = Keyboard, Flags = RidevRemove },
+        ],
+        2,
+        Marshal.SizeOf<RawInputDevice>());
+
+    /// <summary>Reads a message about input. Only turns of the wheel and pressed keys are told.</summary>
+    public static bool TryGetInput(nint message, out InputFacts facts)
+    {
+        facts = default;
+        var size = (uint)Marshal.SizeOf<RawInput>();
+        var read = GetRawInputData(message, RidInput, out var input, ref size, Marshal.SizeOf<RawInputHeader>());
+        if (read is 0 or uint.MaxValue)
+        {
+            return false;
+        }
+
+        if (input.Header.Type == RimTypeMouse && (input.MouseButtons & (RiMouseWheel | RiMouseHorizontalWheel)) != 0)
+        {
+            facts = new InputFacts(true, (input.MouseButtons & RiMouseHorizontalWheel) != 0, input.WheelDelta, 0);
+            return true;
+        }
+
+        if (input.Header.Type == RimTypeKeyboard && (input.KeyFlags & RiKeyBreak) == 0)
+        {
+            facts = new InputFacts(false, false, 0, input.VirtualKey);
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>The window without title bar and borders, on the screen.</summary>
     public static PixelRect GetContentBounds(nint window)
@@ -323,6 +416,27 @@ internal static class NativeMethods
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, int attribute, out NativeRect value, int size);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLayeredWindowAttributes(nint window, out uint colorKey, out byte opacity, out uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint kind);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint point);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, int size);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetRawInputData(nint input, uint command, out RawInput data, ref uint size, int headerSize);
+
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
 
@@ -369,6 +483,46 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ClientToScreen(nint window, ref NativePoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputDevice
+    {
+        public ushort UsagePage;
+        public ushort Usage;
+        public uint Flags;
+        public nint Target;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputHeader
+    {
+        public uint Type;
+        public uint Size;
+        public nint Device;
+        public nint Parameter;
+    }
+
+    /// <summary>
+    /// The header takes 24 bytes in a 64-bit program. Mouse and keyboard share the place behind it.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
+    private struct RawInput
+    {
+        [FieldOffset(0)]
+        public RawInputHeader Header;
+
+        [FieldOffset(28)]
+        public ushort MouseButtons;
+
+        [FieldOffset(30)]
+        public short WheelDelta;
+
+        [FieldOffset(26)]
+        public ushort KeyFlags;
+
+        [FieldOffset(30)]
+        public ushort VirtualKey;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint

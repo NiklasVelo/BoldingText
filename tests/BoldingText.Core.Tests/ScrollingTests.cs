@@ -13,7 +13,7 @@ namespace BoldingText.Core.Tests;
 /// </summary>
 public class ScrollingTests
 {
-    private const int Width = 700, Height = 520, Bar = 60, Tall = 2400;
+    internal const int Width = 700, Height = 520, Bar = 60, Tall = 2400;
     private static readonly Rgb White = new(255, 255, 255), Ink = new(26, 26, 26), Dark = new(32, 40, 48), Light = new(230, 230, 230);
 
     private static readonly string[] Sentences =
@@ -26,7 +26,7 @@ public class ScrollingTests
         "The only sounds are ropes, water and a radio somewhere below deck.",
     ];
 
-    private static readonly (ScreenImage Image, List<(string Text, int Top, Rgb Color)> Lines) Page = Make();
+    internal static readonly (ScreenImage Image, List<(string Text, int Top, Rgb Color)> Lines) Page = Make();
 
     private static (ScreenImage, List<(string, int, Rgb)>) Make()
     {
@@ -71,7 +71,7 @@ public class ScrollingTests
     }
 
     /// <summary>The window, scrolled down. Between two rows of pixels, a program mixes both.</summary>
-    private static ScreenImage View(double scrolled)
+    internal static ScreenImage View(double scrolled)
     {
         var pixels = new byte[Width * Height * 4];
         var (whole, part) = ((int)Math.Floor(scrolled), scrolled - Math.Floor(scrolled));
@@ -98,7 +98,7 @@ public class ScrollingTests
         return new ScreenImage(0, 0, Width, Height, pixels);
     }
 
-    private static IReadOnlyList<ShownWord> Read(int scrolled)
+    internal static IReadOnlyList<ShownWord> Read(int scrolled)
     {
         var image = View(scrolled);
         var runs = Page.Lines.Where(l => l.Top >= scrolled && l.Top + 24 <= scrolled + Height - Bar)

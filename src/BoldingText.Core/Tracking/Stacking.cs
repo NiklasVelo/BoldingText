@@ -103,6 +103,14 @@ public static class Stacking
         IEnumerable<StackedWindow> aboveTarget, nint overlay, PixelRect page) =>
         [.. FindCovering(aboveTarget, overlay, page).Select(window => window.Bounds.Intersect(page))];
 
+    /// <summary>The window that a turn of the mouse wheel at this place reaches; 0 if there is none.</summary>
+    /// <param name="all">All windows from the top one to the lowest.</param>
+    /// <param name="x">Pixels from the left.</param>
+    /// <param name="y">Pixels from the top.</param>
+    public static nint FindAt(IReadOnlyList<StackedWindow> all, double x, double y) => all.FirstOrDefault(window =>
+        window.IsVisible && !window.IsOverlay
+        && x >= window.Bounds.Left && x < window.Bounds.Right && y >= window.Bounds.Top && y < window.Bounds.Bottom).Handle;
+
     /// <summary>The windows above another one, starting directly above it.</summary>
     /// <param name="all">All windows from the top one to the lowest.</param>
     /// <param name="target">The window.</param>

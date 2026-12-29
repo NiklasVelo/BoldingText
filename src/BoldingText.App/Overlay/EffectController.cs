@@ -40,6 +40,11 @@ internal sealed class EffectController : IDisposable
     // They exist only while the emphasis is on.
     private AutomationWorker? _eye;
     private RecognitionService? _recognition;
+    private ScrollInputWatcher? _input;
+    private ScrollBarWatcher? _scrollBars;
+
+    /// <summary>The windows at the last tick, so that not every step of the wheel asks for all of them.</summary>
+    private IReadOnlyList<StackedWindow> _windows = [];
 
     /// <summary>The window the user works in; the last one while they are in the settings or the start menu.</summary>
     private nint _front;
@@ -98,6 +103,8 @@ internal sealed class EffectController : IDisposable
 
         _eye = new AutomationWorker();
         _recognition = new RecognitionService();
+        _input = new ScrollInputWatcher(OnScrollInput, OnTyping);
+        _scrollBars = new ScrollBarWatcher(window => OnScrollInput(ScrollInput.ScrollBar, NativeMethods.GetTopLevel(window)));
         _enabledAt = _clock.Elapsed;
         _nextChoice = TimeSpan.Zero;
         _timer.Start();
@@ -137,6 +144,9 @@ internal sealed class EffectController : IDisposable
     private void Stop()
     {
         _timer.Stop();
+        _input?.Dispose();
+        _scrollBars?.Dispose();
+        (_input, _scrollBars, _windows) = (null, null, []);
         foreach (var (overlay, _) in _overlays.Values)
         {
             overlay.Dispose();
@@ -146,6 +156,33 @@ internal sealed class EffectController : IDisposable
         _eye?.Dispose();
         _recognition?.Dispose();
         (_eye, _recognition) = (null, null);
+    }
+
+    /// <summary>The wheel scrolls the window below the pointer, keys the one in front.</summary>
+    private void OnScrollInput(ScrollInput input, (int X, int Y)? pointer) => OnScrollInput(
+        input,
+        pointer is { } place ? Stacking.FindAt(_windows, place.X, place.Y) : NativeMethods.GetForegroundWindow());
+
+    private void OnScrollInput(ScrollInput input, nint window)
+    {
+        if (!_overlays.TryGetValue(window, out var entry))
+        {
+            return;
+        }
+
+        entry.Overlay.OnScrollInput(input);
+        if (_timer.Interval != TickInterval)
+        {
+            _timer.Interval = TickInterval;
+        }
+    }
+
+    private void OnTyping()
+    {
+        if (_overlays.TryGetValue(NativeMethods.GetForegroundWindow(), out var entry))
+        {
+            entry.Overlay.OnTyping();
+        }
     }
 
     private void OnFrontChanged()
@@ -183,7 +220,7 @@ internal sealed class EffectController : IDisposable
         }
 
         var now = _clock.Elapsed;
-        var windows = NativeMethods.GetWindows();
+        var windows = _windows = NativeMethods.GetWindows();
         if (now >= _nextChoice)
         {
             _nextChoice = now + ChooseInterval;
@@ -284,7 +321,7 @@ internal sealed class EffectController : IDisposable
             .Select(entry => entry.Overlay)
             .OrderBy(overlay => overlay.Window == _front ? 0 : 1)
             .Select((overlay, i) => i == 0
-                ? overlay.Describe()
+                ? overlay.Describe() + $"\nscroll input: {(_input?.IsWatching == true ? "watched" : "not watched")}"
                 : $"other window: {NativeMethods.GetClass(overlay.Window)}, {overlay.Shown} of {overlay.Total} words"));
         Changed?.Invoke(this, EventArgs.Empty);
     }

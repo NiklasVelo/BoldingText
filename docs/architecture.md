@@ -52,7 +52,7 @@ together on Windows.
 
 Two things happen side by side for each window. This is what keeps the emphasis from blinking.
 
-**Looking** (`PageOverlay.Look`) takes a picture of the window every 30 to 60 ms while something happens in the window in
+**Looking** (`PageOverlay.Look`, `PageTracker`) takes a picture of the window every 30 to 60 ms while something happens in the window in
 front, every 200 ms at rest until the next input, and every 400 ms for other windows. It asks the program nothing. `WordFollower` then decides
 for **each word on its own**:
 
@@ -108,6 +108,42 @@ has to be hidden. This has two consequences:
   to wait each time until no overlay can be in the picture. This does not count as work when it decides how soon to look
   again.
 
+### Hidden while scrolling
+
+Following is always a few hundredths of a second late, so emphasis that moves along seems to float. `ScrollGate` therefore
+hides everything in a window with the first sign of scrolling, and `PageOverlay` goes on following unseen.
+
+- **The first sign** is an input: the mouse wheel above the window, or in the window in front Page Up, Page Down, Home, End, the
+  arrows up and down or the space bar. `ScrollInputWatcher` gets a copy of the input from Windows ("raw input"). A hook would
+  see the input before the program does and could hold it up; this cannot. Of a key, only "can scroll" or "writes" is passed on.
+  Scroll bars of Windows tell when somebody takes hold of them.
+- **Everything else** is told by the picture: a touchpad that sends no turns of a wheel, or the scroll bar of a browser. If most of the words have
+  moved, and somebody has used the computer in the last 2 s, it is scrolling. Lines that a new line pushes down do not count
+  while somebody types.
+- **It comes back** only with a picture taken after nothing has moved for 80 ms, so every word has just been checked. If nothing
+  moves within 150 ms after the input, as at the end of a page, it comes back as well, and the same input hides nothing until
+  the page is seen moving again.
+- **Films, counters and cursors** move too few words to count. In text fields, the arrows and the space bar are left out: if
+  Windows knows of a text cursor, or if something was typed in the last 1.5 s.
+- The same gate hides the emphasis while the window is resized or minimised. A new title, as of another browser tab, leads to a
+  look at once.
+
+All of these times are in `ScrollTimes`.
+
+### Nothing stays behind
+
+Each look confirms every word in the new picture or takes it away. There were three gaps in this, and with fast scrolling, when
+no word tells how far the page has gone, words stayed for good:
+
+- **Below other windows** nothing was compared. But the rectangle of a window has invisible borders of some pixels, and a window
+  can be transparent. Now only what people see of a window counts, faded windows do not count, and a word that cannot be found
+  below another window goes after 1 s, or at once if the page has changed. It is remembered for as long as that window lies there,
+  and comes back with the first picture that shows it.
+- **An area in the colour of the letters**, such as a dark picture below dark recognised text, contains all of their strokes.
+  Now something other than that colour has to be around them.
+- **Thin letters** have so few full pixels that each letter alone could be missing. Now half of the strokes of the whole word
+  have to be there as well.
+
 ## Reading: from text to emphasis
 
 1. **Find** (`PageFinder`, `TargetChooser`). Looks for a document whose text can be read with positions: the one around
@@ -147,8 +183,8 @@ over; see [text-recognition.md](text-recognition.md).
   tick when another window comes to the front or the program shows one, such as a dialog.
 - **Moving.** The overlay always lies exactly on the window. Places of words count from its corner, so they move along at
   once and stay valid.
-- **Uncovered text.** Words below another window are neither compared nor changed. When that window goes away, they are
-  checked, and new ones are read.
+- **Uncovered text.** Words below another window stay for 1 s and are then only remembered. When that window goes away, they
+  are checked, and new ones are read.
 - **Time limits.** Reading stops after 3 s. If a single request does not return within 4 s, text recognition goes on without
   the program. Each `PageOverlay` has a thread of its own for questions (`AutomationWorker`), so a hanging program holds up
   nothing else. Its emphasis stays, because looking does not need the program.
@@ -202,7 +238,7 @@ The parts, all of which run even if one fails:
   - **while something changes elsewhere** (ten letters typed into the first line, a number that counts on the page), a film
     must not show a single picture in which the emphasis of the other text is incomplete;
   - **after scrolling**, lines that could be seen before must not be without their emphasis for more than 0.5 s, with the
-    slower setting for screenshots. How far the text has moved is measured in the pictures (`Picture.FindScrolling`). How
+    slower setting for screenshots, and the app has to report that it has hidden them. How far the text has moved is measured in the pictures (`Picture.FindScrolling`). How
     long the lines that have only now come into view wait for theirs is measured on its own, without a limit;
   - after typing a line, or after the page has replaced and added a paragraph, old text is gone within 1 s, and the
     overlay looks the same as after switching it off and on. Each pixel is judged for itself: new words may have their
@@ -250,7 +286,9 @@ status line, so the start test can read it without a test mode.
 - See the README for what keeps its original look.
 - Selection and cursor are hidden where they lie under a redrawn word; a change of the selection alone is not noticed.
 - When a window opens above another, words of the lower one can be seen on it for a moment, until the overlay is put in order.
-- While text moves smoothly, the emphasis follows a few hundredths of a second behind it.
+- Text that moves although nobody uses the computer keeps its emphasis, which follows a few hundredths of a second behind.
+- In a browser, Windows may not know of the text cursor. The first arrow key or space bar in a text field can then hide the
+  emphasis once for 0.15 s.
 - New lines get their emphasis when scrolling pauses for a tenth of a second, plus the time for reading.
 - Words that change their size or smoothing while they move, as with zooming, lose their emphasis until they are read again.
 - If one letter is exchanged for another that covers nearly the same pixels, this is noticed only with the next reading.

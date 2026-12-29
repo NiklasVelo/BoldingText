@@ -139,6 +139,12 @@ internal sealed class OverlayWindow : Window
     /// <returns>How many words were added, moved or removed.</returns>
     public int ShowWords(IReadOnlyList<ShownWord> words) => _view.Show(words);
 
+    /// <summary>
+    /// Hides everything drawn, or shows it again, without closing the window. Whatever <see cref="ShowWords"/> gets meanwhile
+    /// appears in the same step.
+    /// </summary>
+    public void SetHidden(bool isHidden) => _view.SetHidden(isHidden);
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -209,6 +215,8 @@ internal sealed class OverlayWindow : Window
         protected override int VisualChildrenCount => 1;
 
         public void SetScale(double scale) => _root.Transform = new ScaleTransform(1 / scale, 1 / scale);
+
+        public void SetHidden(bool isHidden) => _root.Opacity = isHidden ? 0 : 1;
 
         public int Show(IReadOnlyList<ShownWord> words)
         {

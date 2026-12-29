@@ -750,7 +750,7 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var before = TakePicture("8-before-scrolling");
         var content = target.GetContentBounds();
         var (overlay, scrolledBefore) = (app.FindOverlay(_window), target.DescribeScrolling());
-        var movedBefore = app.GetNumber("words moved");
+        var (movedBefore, hiddenBefore) = (app.GetNumber("words moved"), app.GetNumber("times hidden"));
         LogActivity("before scrolling");
         var start = Stopwatch.GetTimestamp();
         ScrollDown((bounds.Left + bounds.Right) / 2, bounds.Bottom - 150, target.WheelSteps);
@@ -760,6 +760,12 @@ internal sealed partial class PageTest(string name, AppDriver app, TargetProgram
         var with = TakePicture("9-scrolled-with", picture => picture.DifferenceTo(before) >= ClearChange,
             _ => "expected another picture than before scrolling");
         CheckOverlay();
+        log.Write($"Measured: scrolling hid the emphasis {app.GetNumber("times hidden") - hiddenBefore} times; scroll input {app.GetDetail("scroll input")}.");
+        if (app.GetNumber("times hidden") <= hiddenBefore)
+        {
+            throw new StartTestException("Expected: the emphasis is hidden while the text is being scrolled. Actual: it was not.");
+        }
+
         log.Write($"Measured: scrolling moved the emphasis of {app.GetNumber("words moved") - movedBefore} words along.");
         SwitchOff();
         var without = TakePicture("10-scrolled-without");

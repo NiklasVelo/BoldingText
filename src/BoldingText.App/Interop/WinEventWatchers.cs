@@ -54,3 +54,29 @@ internal sealed class ForegroundWatcher : IDisposable
         }
     }
 }
+
+/// <summary>
+/// Reports when somebody takes hold of a scroll bar of Windows. Browsers draw their own and do not tell. Create and dispose it
+/// on a thread with a message loop.
+/// </summary>
+internal sealed class ScrollBarWatcher : IDisposable
+{
+    private readonly NativeMethods.WinEventCallback _callback;
+    private readonly nint _hook;
+
+    public ScrollBarWatcher(Action<nint> started)
+    {
+        // Held in a field because Windows keeps only a pointer to it.
+        _callback = (_, _, window, _, _, _, _) => started(window);
+        _hook = NativeMethods.SetWinEventHook(
+            NativeMethods.EventSystemScrollingStart, NativeMethods.EventSystemScrollingStart, 0, _callback, 0, 0, flags: 0);
+    }
+
+    public void Dispose()
+    {
+        if (_hook != 0)
+        {
+            NativeMethods.UnhookWinEvent(_hook);
+        }
+    }
+}

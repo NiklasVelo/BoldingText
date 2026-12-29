@@ -40,7 +40,11 @@ is used every day, and the ZIP from the trial run.
 - [ ] The symbol near the clock: colour, menu, double-click.
 - [ ] Every setting works and is still there after a restart.
 - [ ] One press of the shortcut emphasises all visible windows, on every monitor. A new window follows by itself.
-- [ ] Nothing blinks: read a page, scroll slowly and quickly, type in a line, and watch the other lines meanwhile.
+- [ ] Nothing blinks: read a page, type in a line, and watch the other lines meanwhile.
+- [ ] While scrolling, the emphasis is gone at once and comes back when the text stands: mouse wheel, touchpad, scroll bar, Page
+      Down, arrow keys. Another window keeps its emphasis. At the end of the page, turning on does not make it blink.
+- [ ] Nothing stays behind: scroll quickly up and down on a page that loads while scrolling, such as a video site, also with
+      another window partly above it. Change the tab, resize, minimise and come back.
 - [ ] A game or another window that does not share its text: the words become bold by themselves and stay steady while the
       picture moves.
 - [ ] A window without text: nothing happens, and no message appears.

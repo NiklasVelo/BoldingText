@@ -19,6 +19,8 @@ Above all, anything that breaks these promises:
 - BoldingText does not use the network.
 - Text and pictures from the screen are not written to disk or to a log.
 - Text recognition runs on the computer itself.
+- Which keys are pressed is neither kept nor logged. The app only notices that a key that can scroll was pressed, or that
+  something was typed.
 
 While it is switched on, BoldingText reads the text of all visible windows. **That includes passwords that can be seen on the
 screen.** They are not treated differently from other text, stay in memory only, and never leave the computer. That is

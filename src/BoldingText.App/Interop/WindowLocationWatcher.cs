@@ -1,28 +1,30 @@
 namespace BoldingText.App.Interop;
 
 /// <summary>
-/// Reports moves and size changes of a window. Works for windows of other programs too.
+/// Reports moves, size changes and new titles of a window. Works for windows of other programs too.
 /// Create and dispose it on a thread with a message loop; events arrive there.
 /// </summary>
 internal sealed class WindowLocationWatcher : IDisposable
 {
     private readonly nint _window;
     private readonly Action _changed;
+    private readonly Action _renamed;
 
     // Held in a field because Windows keeps only a pointer to it.
     private readonly NativeMethods.WinEventCallback _callback;
     private readonly nint _hook;
 
-    public WindowLocationWatcher(nint window, Action changed)
+    public WindowLocationWatcher(nint window, Action changed, Action renamed)
     {
         _window = window;
         _changed = changed;
+        _renamed = renamed;
         _callback = OnEvent;
 
         var thread = NativeMethods.GetWindowThreadProcessId(window, out var process);
         _hook = NativeMethods.SetWinEventHook(
             NativeMethods.EventObjectLocationChange,
-            NativeMethods.EventObjectLocationChange,
+            NativeMethods.EventObjectNameChange,
             0,
             _callback,
             process,
@@ -43,7 +45,7 @@ internal sealed class WindowLocationWatcher : IDisposable
         // Object 0 is the window itself; others are the caret, the mouse pointer and controls.
         if (window == _window && objectId == 0 && childId == 0)
         {
-            _changed();
+            (eventType == NativeMethods.EventObjectNameChange ? _renamed : _changed)();
         }
     }
 }

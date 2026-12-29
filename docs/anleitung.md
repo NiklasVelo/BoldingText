@@ -48,7 +48,8 @@ die Einstellungen.
 Ein Druck gilt für den ganzen Computer, egal in welchem Fenster du gerade bist. Neue Fenster kommen von selbst dazu. Das
 vordere Fenster ist zuerst dran, die anderen einen Moment später.
 
-Du kannst ganz normal tippen, klicken und scrollen. Die fetten Buchstaben wandern mit. Neue Zeilen kommen kurz danach dazu.
+Du kannst ganz normal tippen, klicken und scrollen. Beim Scrollen verschwinden die fetten Buchstaben in diesem Fenster.
+Sobald der Text steht, sind sie wieder da. Neue Zeilen kommen kurz danach dazu.
 Ändert sich ein Wort, sieht nur dieses Wort kurz normal aus.
 
 Hat ein Fenster keinen Text, passiert dort nichts.
@@ -86,7 +87,7 @@ Schließt du nur das Fenster, läuft BoldingText weiter.
 - Bilder auf Webseiten bleiben, wie sie sind. Gescannte Seiten gehen höchstens auf einem sauberen Hintergrund. Getestet
   ist das nicht.
 - Programme, die als Administrator laufen, sind nicht getestet.
-- Beim weichen Scrollen laufen die fetten Buchstaben ein kleines Stück hinterher.
+- Mit einem Touchpad können die fetten Buchstaben einen Moment später verschwinden als mit dem Mausrad.
 - Manche Wörter bleiben absichtlich normal, zum Beispiel Überschriften, die meisten Links und Zahlen.
 - Es startet nicht von selbst mit Windows.
 
@@ -100,6 +101,9 @@ Alles bleibt auf deinem Computer. BoldingText nutzt kein Internet, hat kein Kont
 Solange es an ist, liest BoldingText den Text **aller Fenster, die du siehst**. **Auch ein sichtbares Passwort wird
 mitgelesen.** Alles bleibt im Arbeitsspeicher deines Computers und wird nie gespeichert oder verschickt. Auch die Texterkennung
 läuft auf deinem Computer.
+
+BoldingText merkt, wenn du am Mausrad drehst oder eine Taste drückst. So kann es die fetten Buchstaben beim Scrollen
+ausblenden. Welche Tasten du drückst, wird nie gespeichert.
 
 Gespeichert werden nur deine Einstellungen: Länge, Stärke, das Tastenkürzel und ob Bildschirmfotos die fetten Buchstaben
 zeigen.

@@ -39,8 +39,8 @@ program already uses a shortcut, the window says so and the old one stays. The s
 - Stays directly above the window and below everything that covers it. It follows when the window moves and hides when it
   is minimised or closed.
 - Leaves the emphasis of a word alone as long as the word itself does not change, whatever happens around it.
-- Takes the emphasis along when you scroll. New lines get theirs shortly after. If a word changes, only that word shows its
-  original look for a moment.
+- Hides the emphasis of a window as soon as you scroll in it, and shows it again in the right place when the text stands. New
+  lines get theirs shortly after. If a word changes, only that word shows its original look for a moment.
 - Lets mouse clicks through and never takes the focus, so you can keep typing, clicking and scrolling.
 - Reads only the part in view, with a time limit, and stays usable if the other program is slow.
 - Looks less often at windows in the background, and while nobody uses the computer.
@@ -76,7 +76,7 @@ Known problems:
 
 - The text selection and the cursor are hidden where they lie under a redrawn word.
 - A word that keeps changing, such as a running clock, keeps losing its emphasis for a moment.
-- While text moves smoothly, the emphasis follows a little behind.
+- With a touchpad or the scroll bar of a browser, the emphasis can go a moment later than with the mouse wheel.
 - New text above a moving background, as in games, can take 2 seconds or more until it is emphasised.
 - Text recognition now and then misses words, takes a symbol for a word, or makes a letter too many or too few bold.
 - On web pages, text that a page places outside of the element it belongs to can be missed.
@@ -94,6 +94,8 @@ is a reading preference, not a medical or therapeutic product.
 - Text and pictures from the screen are held in memory only. They are not written to disk or to a log.
   The only file BoldingText writes holds the settings.
 - Text recognition works on your computer, too.
+- While it is on, BoldingText notices when the mouse wheel is turned or a key is pressed, to hide the emphasis while you scroll.
+  It checks only whether that key can scroll or writes something. Which keys you press is neither kept nor logged.
 - **While it is on, BoldingText reads the text of all windows you can see, passwords included if they are visible.** It makes
   no difference between a password and other text. All of it stays in the memory of your computer and is forgotten when the
   text is gone or the emphasis is switched off.

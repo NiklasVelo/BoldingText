@@ -32,7 +32,8 @@ public sealed class ChangeMap
     private byte[] _oldest = [];
 
     /// <summary>Takes note of what the window looks like now. Another size makes everything new.</summary>
-    public void Look(ScreenImage image, TimeSpan time)
+    /// <returns>Which share of the squares has another content than before, from 0 to 1.</returns>
+    public double Look(ScreenImage image, TimeSpan time)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (image.Bounds != _bounds)
@@ -44,14 +45,18 @@ public sealed class ChangeMap
             (_read, _oldest) = (new ulong[count * Remembered], new byte[count]);
         }
 
+        var changed = 0;
         for (var i = 0; i < _now.Length; i++)
         {
             var content = Measure(image, i);
             if (content != _now[i])
             {
                 (_now[i], _since[i]) = (content, time);
+                changed++;
             }
         }
+
+        return (double)changed / _now.Length;
     }
 
     /// <summary>

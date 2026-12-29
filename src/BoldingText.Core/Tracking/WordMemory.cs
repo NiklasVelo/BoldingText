@@ -8,8 +8,9 @@ namespace BoldingText.Core.Tracking;
 /// <param name="Back">How many were gone and stand there again.</param>
 /// <param name="Gone">Where words were that are not there any more.</param>
 /// <param name="IsWaiting">Whether some stand on an empty place, so that the next look should follow soon.</param>
+/// <param name="Motion">How much of what can be seen has moved.</param>
 public sealed record MemoryResult(
-    IReadOnlyList<ShownWord> Words, int Moved, int Back, IReadOnlyList<PixelRect> Gone, bool IsWaiting)
+    IReadOnlyList<ShownWord> Words, int Moved, int Back, IReadOnlyList<PixelRect> Gone, bool IsWaiting, PageMotion Motion)
 {
     public bool HasChanged => Moved > 0 || Back > 0 || Gone.Count > 0 || IsWaiting;
 }
@@ -37,6 +38,11 @@ public sealed class WordMemory
     private readonly Dictionary<WordDrawing, TimeSpan> _emptySince = new(ReferenceEqualityComparer.Instance);
     private readonly List<LostWord> _lost = [];
 
+    /// <summary>
+    /// The words that other windows cover, and since when they cannot be found in the picture; null for those that can.
+    /// </summary>
+    private Dictionary<WordDrawing, TimeSpan?> _covered = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>Follows the words into a new picture, see <see cref="WordFollower.Follow"/>.</summary>
     /// <param name="words">The words shown, at their last places.</param>
     /// <param name="now">What the window looks like now, without any emphasis.</param>
@@ -58,7 +64,14 @@ public sealed class WordMemory
         var follow = WordFollower.Follow(words, now, covered, _emptySince.Count == 0 ? before : null);
         var result = follow.Words;
         IReadOnlyList<PixelRect> gone = [];
-        _lost.RemoveAll(entry => time - entry.Since > KeepTime);
+        var motion = new PageMotion(
+            words.Count(word => !IsBelow(word.Area, covered)), follow.Moved, follow.Gone.Count(area => !IsBelow(area, covered)));
+        foreach (var entry in _lost.Where(entry => entry.WasCovered && IsBelow(entry.Place.Area, covered)))
+        {
+            entry.LastCovered = time;
+        }
+
+        _lost.RemoveAll(entry => time - entry.Since > KeepTime && time - entry.LastCovered > KeepTime);
         List<LostWord> earlier = [.. _lost];
         if (follow.HasChanged)
         {
@@ -91,6 +104,16 @@ public sealed class WordMemory
             _emptySince.Clear();
         }
 
+        // Another window only seems to hide what lies below its rectangle: it can have invisible borders, or be transparent.
+        // So words that cannot be found there must not stay for as long as that window does.
+        var unseen = FindUnseen(result, now, covered, before, time, motion.IsMostlyNew);
+        if (unseen.Count > 0)
+        {
+            result = [.. result.Where(word => !unseen.Contains(word))];
+            gone = [.. gone, .. unseen.Select(word => word.Area)];
+            _lost.AddRange(unseen.Select(word => new LostWord(word, time) { WasCovered = true, LastCovered = time }));
+        }
+
         var isNew = before is null || !now.IsSameIn(before, PixelArea.Around(now.Bounds, now));
         var moves = follow.Moved > 0 ? FindMoves(words, result) : [];
         var back = isNew && _lost.Count > 0 ? FindAgain(earlier, moves, result, now, covered, time) : [];
@@ -106,7 +129,7 @@ public sealed class WordMemory
             _lost.RemoveRange(0, _lost.Count - MaximumWords);
         }
 
-        return new MemoryResult(result, follow.Moved, back.Count, gone, _emptySince.Count > 0);
+        return new MemoryResult(result, follow.Moved, back.Count, gone, _emptySince.Count > 0, motion);
     }
 
     /// <summary>Remembers words that were read but could not be found in the present picture.</summary>
@@ -117,7 +140,11 @@ public sealed class WordMemory
     {
         _lost.Clear();
         _emptySince.Clear();
+        _covered.Clear();
     }
+
+    private static bool IsBelow(PixelRect area, IReadOnlyList<PixelRect> covered) =>
+        covered.Any(window => !window.Intersect(area).IsEmpty);
 
     private static ShownWord Move(ShownWord word, int x, int y) => word with { X = word.X + x, Y = word.Y + y };
 
@@ -142,6 +169,40 @@ public sealed class WordMemory
                 .OrderByDescending(group => group.Count())
                 .Select(group => group.Key),
         ];
+    }
+
+    /// <summary>
+    /// Covered words that are not in the picture and have to go: at once if the page has gone on, otherwise after a while. Until
+    /// then they stay, so that a menu that opens for a moment does not cost the emphasis below it.
+    /// </summary>
+    private HashSet<ShownWord> FindUnseen(
+        IReadOnlyList<ShownWord> words,
+        ScreenImage now,
+        IReadOnlyList<PixelRect> covered,
+        ScreenImage? before,
+        TimeSpan time,
+        bool isOtherPage)
+    {
+        var known = _covered;
+        _covered = new(ReferenceEqualityComparer.Instance);
+        var unseen = new HashSet<ShownWord>(ReferenceEqualityComparer.Instance);
+        foreach (var word in words.Where(word => IsBelow(word.Area, covered)))
+        {
+            // Nothing is known about words that were read or covered only now.
+            var isKnown = known.TryGetValue(word.Drawing, out var since);
+            var isSame = isKnown && before is not null && word.Print.IsInside(now, word.X, word.Y) && now.IsSameIn(before, word.Zone);
+            since = isSame ? since : word.Print.Matches(now, word.X, word.Y) ? null : since ?? time;
+            if (since is { } start && (isOtherPage || time - start >= ScrollTimes.Covered))
+            {
+                unseen.Add(word);
+            }
+            else
+            {
+                _covered[word.Drawing] = since;
+            }
+        }
+
+        return unseen;
     }
 
     private HashSet<ShownWord> KeepOnEmptyPlaces(List<ShownWord> missing, ScreenImage now, TimeSpan time)
@@ -182,13 +243,13 @@ public sealed class WordMemory
         var standing = new List<ShownWord>();
         foreach (var entry in earlier.Where(entry => entry.Word.IsExact || !isExact))
         {
-            if (time - entry.Since <= SearchTime)
+            if (time - entry.Since <= SearchTime && !entry.WasCovered)
             {
                 // From where it was, whatever others have done since: a few words can seem to have moved to another line with
                 // the same text, and that must not lead the search for all the rest astray.
                 recent.Add(entry.Word);
             }
-            else if (Move(entry.Word, entry.X, entry.Y) is var word && Stands(word))
+            else if (entry.Place is var word && Stands(word))
             {
                 standing.Add(word);
             }
@@ -216,11 +277,14 @@ public sealed class WordMemory
             return standing;
         }
 
+        // Where such a word can be seen again, nothing hides it, whatever Windows says.
+        var wereCovered = new HashSet<WordDrawing>(
+            earlier.Where(entry => entry.WasCovered).Select(entry => entry.Word.Drawing), ReferenceEqualityComparer.Instance);
         var places = new WordFollower.WordPlaces(shown);
         var back = new List<ShownWord>();
         foreach (var word in standing)
         {
-            if (places.FindAt(word.Area).Count == 0 && !covered.Any(area => !area.Intersect(word.Area).IsEmpty))
+            if (places.FindAt(word.Area).Count == 0 && (wereCovered.Contains(word.Drawing) || !IsBelow(word.Area, covered)))
             {
                 places.Add(word);
                 back.Add(word);
@@ -238,6 +302,15 @@ public sealed class WordMemory
         public ShownWord Word => word;
 
         public TimeSpan Since => since;
+
+        /// <summary>Whether it went only because it could not be found below another window.</summary>
+        public bool WasCovered { get; init; }
+
+        /// <summary>When another window lay above it last. For that long, it is not forgotten.</summary>
+        public TimeSpan LastCovered { get; set; } = TimeSpan.MinValue / 2;
+
+        /// <summary>Where it is if it has moved with the text around it.</summary>
+        public ShownWord Place => Move(word, X, Y);
 
         /// <summary>How far the text around it has moved to the right since then.</summary>
         public int X { get; set; }

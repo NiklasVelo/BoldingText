@@ -45,9 +45,6 @@ internal sealed class PageOverlay : IDisposable
     /// <summary>While a window is dragged, pictures show it where it was a moment ago.</summary>
     private static readonly TimeSpan MoveTime = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>Menus fade out: they can still be seen when Windows says that they are gone.</summary>
-    private static readonly TimeSpan FadeTime = TimeSpan.FromMilliseconds(250);
-
     /// <summary>Time for a browser to tell the new places after scrolling, and how often it is asked meanwhile.</summary>
     private static readonly TimeSpan CatchUpTime = TimeSpan.FromMilliseconds(600);
 
@@ -70,18 +67,18 @@ internal sealed class PageOverlay : IDisposable
     private readonly uint _process;
     private readonly string _class;
 
-    // Only for looking, which runs one after the other.
-    private readonly ChangeMap _map = new();
-    private readonly WordMemory _memory = new();
-    private readonly List<(PixelRect Area, TimeSpan LastSeen)> _recentlyCovered = [];
-    private IReadOnlyList<PixelRect> _lastCovered = [];
+    /// <summary>Only for looking, which runs one after the other.</summary>
+    private readonly PageTracker _tracker = new();
+
+    /// <summary>Whether the emphasis is hidden, as while the window is being scrolled.</summary>
+    private readonly ScrollGate _gate = new();
 
     private AppSettings _settings;
     private AppSettings? _shownSettings;
     private IReadOnlyList<ShownWord> _words = [];
 
-    /// <summary>The picture in which <see cref="_words"/> have their places.</summary>
-    private ScreenImage? _picture;
+    /// <summary>Whether there was a picture yet.</summary>
+    private bool _hasLooked;
 
     /// <summary>What was read and is not shown yet.</summary>
     private Reading? _reading;
@@ -90,6 +87,8 @@ internal sealed class PageOverlay : IDisposable
     private PixelRect? _bounds;
     private IReadOnlyList<PixelRect> _covered = [];
     private bool _isFront;
+    private bool _isCovered;
+    private bool _isHidden;
     private bool _isLooking;
     private bool _isReading;
     private bool _disposed;
@@ -116,9 +115,6 @@ internal sealed class PageOverlay : IDisposable
     private TimeSpan? _missingSince = TimeSpan.Zero;
     private TimeSpan? _retryAt = TimeSpan.Zero;
     private TimeSpan _searchAt;
-
-    /// <summary>The part of the window whose changes matter; empty for all of it.</summary>
-    private PixelRect _readable;
 
     /// <summary>Whether Windows lets the overlay stay above all usual windows.</summary>
     private bool _canStayOnTop = true;
@@ -167,7 +163,7 @@ internal sealed class PageOverlay : IDisposable
             }
         });
         NativeMethods.PlaceAbove(_overlay.Handle, window);
-        _watcher = new WindowLocationWatcher(window, FollowBounds);
+        _watcher = new WindowLocationWatcher(window, FollowBounds, OnRenamed);
         _shownWatcher = new ShownWindowWatcher(_process, () => OrderChanged?.Invoke(this, EventArgs.Empty));
         FollowBounds();
         _nextLook = TimeSpan.Zero;
@@ -223,6 +219,7 @@ internal sealed class PageOverlay : IDisposable
             $"words gone: {_counts.Gone}",
             $"words back: {_counts.Back}",
             $"overlay put back in place: {_counts.Raised}",
+            $"times hidden: {_gate.Count}",
             "overlay placed: " + (_placements.Count == 0 ? "never" : string.Join(", ", _placements)),
             "changes: " + (_changes.Count == 0 ? "none" : string.Join(", ", _changes)),
             "element: " + (_chosen ?? "none"),
@@ -250,6 +247,28 @@ internal sealed class PageOverlay : IDisposable
         _settings = settings;
         _retryAt = _clock.Elapsed;
     }
+
+    /// <summary>
+    /// Somebody scrolls in this window. The emphasis is hidden at once, before the program has moved anything; the next looks
+    /// decide when it is shown again.
+    /// </summary>
+    public void OnScrollInput(ScrollInput input)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var hasTextCursor = ScrollInputs.IsForText(input) && !NativeMethods.GetCaret(Window).IsEmpty;
+        _gate.OnInput(input, _clock.Elapsed, hasTextCursor);
+        ShowOrHide();
+
+        // Also if nothing was hidden: this time, the page may move.
+        _nextLook = Min(_nextLook, _lookedAt + ScrollTimes.LookInterval);
+    }
+
+    /// <summary>Something was typed in this window.</summary>
+    public void OnTyping() => _gate.OnTyping(_clock.Elapsed);
 
     /// <summary>Called many times a second.</summary>
     /// <param name="windows">All windows that can be seen, from the top one to the lowest.</param>
@@ -284,6 +303,8 @@ internal sealed class PageOverlay : IDisposable
                 _overlay.Hide();
             }
 
+            _gate.OnAway(now);
+            ShowOrHide();
             _nextLook = now + AppearTime;
             return;
         }
@@ -298,9 +319,17 @@ internal sealed class PageOverlay : IDisposable
         }
 
         var covered = Stacking.FindCovered(above, _overlay.Handle, bounds);
-        if (Stacking.IsHidden(bounds, covered))
+        if (Stacking.IsHidden(target.Bounds, covered))
         {
+            _isCovered = true;
             return;
+        }
+
+        if (_isCovered)
+        {
+            // Nobody has looked meanwhile, and the page may be another one.
+            _isCovered = false;
+            _nextLook = Min(_nextLook, now);
         }
 
         _covered = [.. covered.Select(area => area.Offset(-bounds.Left, -bounds.Top))];
@@ -309,7 +338,7 @@ internal sealed class PageOverlay : IDisposable
             LookAsync(sinceInput);
         }
 
-        if (!_isReading && _reading is null && _picture is not null && IsReadingDue(now))
+        if (!_isReading && _reading is null && _hasLooked && IsReadingDue(now))
         {
             ReadAsync();
         }
@@ -396,12 +425,42 @@ internal sealed class PageOverlay : IDisposable
         }
 
         _overlay.Place(bounds);
-        if (_bounds is { } before && before.HasSameSizeAs(bounds))
+        if (_bounds is { } before)
         {
-            _nextLook = _clock.Elapsed + MoveTime;
+            var now = _clock.Elapsed;
+            if (before.HasSameSizeAs(bounds))
+            {
+                _nextLook = now + MoveTime;
+            }
+            else
+            {
+                _gate.OnResize(now);
+                ShowOrHide();
+                _nextLook = Min(_nextLook, now);
+            }
         }
 
         _bounds = bounds;
+    }
+
+    /// <summary>Browsers do this when another tab comes to the front.</summary>
+    private void OnRenamed()
+    {
+        _gate.OnOtherPage();
+        _nextLook = Min(_nextLook, _clock.Elapsed);
+    }
+
+    private void ShowOrHide()
+    {
+        if (_gate.IsHidden == _isHidden)
+        {
+            return;
+        }
+
+        _isHidden = _gate.IsHidden;
+        _overlay.SetHidden(_isHidden);
+        Remember(_changes, 40, FormattableString.Invariant(
+            $"{Milliseconds(Stopwatch.GetTimestamp()):0} {(_isHidden ? "hidden" : "shown again")}"));
     }
 
     /// <summary>Compares the window with what is shown, and takes in what was read.</summary>
@@ -411,13 +470,20 @@ internal sealed class PageOverlay : IDisposable
         var started = _clock.Elapsed;
         try
         {
-            var (words, before, reading, readable) = (_words, _picture, _reading, _readable);
+            var reading = _reading;
             var replaceAll = reading is not null && reading.Settings != _shownSettings;
-            var look = await _eye.RunAsync(
-                () => Look(words, before, reading, replaceAll, readable), isUrgent: _isFront);
+            var look = await _eye.RunAsync(() => Look(reading, replaceAll), isUrgent: _isFront);
             var now = _clock.Elapsed;
             var busy = _isFront && look is not null ? now - started - look.Waited : now - started;
-            _nextLook = _calmLook = Max(_nextLook, now + Pacing.RestAfterLook(busy, _isFront, now - _lastChange, sinceInput));
+            if (!_disposed && look is not null)
+            {
+                _gate.OnLook(look.Track.Motion, look.Begun, sinceInput);
+            }
+
+            var rest = _gate.IsHidden
+                ? Max(ScrollTimes.LookInterval, busy)
+                : Pacing.RestAfterLook(busy, _isFront, now - _lastChange, sinceInput);
+            _nextLook = _calmLook = Max(_nextLook, now + rest);
             (_lookedAt, _busy) = (now, busy);
             if (_disposed || look is null)
             {
@@ -426,9 +492,11 @@ internal sealed class PageOverlay : IDisposable
 
             _counts.Looks++;
             _lookTime = (now - started, Max(now - started, _lookTime.Longest), look.Waited);
-            (_words, _picture, _unread) = (look.Words, look.Picture, look.Unread);
-            var drawn = _overlay.ShowWords(look.Words);
-            if (!_overlay.IsVisible)
+            var track = look.Track;
+            (_words, _unread, _hasLooked) = (track.Words, track.Unread, true);
+            var drawn = _overlay.ShowWords(track.Words);
+            ShowOrHide();
+            if (!_overlay.IsVisible && !_isHidden && NativeMethods.IsShown(Window))
             {
                 // Only now it is certain that the words are still right.
                 _overlay.Reappear();
@@ -438,9 +506,9 @@ internal sealed class PageOverlay : IDisposable
             _counts = _counts with
             {
                 Drawn = _counts.Drawn + drawn,
-                Moved = _counts.Moved + look.Moved,
-                Gone = _counts.Gone + look.Gone,
-                Back = _counts.Back + look.Back,
+                Moved = _counts.Moved + track.Moved,
+                Gone = _counts.Gone + track.Gone,
+                Back = _counts.Back + track.Back,
             };
             if (reading is not null)
             {
@@ -450,11 +518,11 @@ internal sealed class PageOverlay : IDisposable
                 TakeReport(reading);
             }
 
-            if (look.HasChanged)
+            if (track.HasChanged)
             {
                 _changingSince = MovingFor(now) > TimeSpan.Zero ? _changingSince : now;
                 _lastChange = now;
-                if (look.Moved > 0 && _restReading is { } outdated)
+                if (track.Moved > 0 && _restReading is { } outdated)
                 {
                     // It began while everything was at rest. Its places are out of date, and it would hold up the next one.
                     outdated.Cancel();
@@ -467,7 +535,7 @@ internal sealed class PageOverlay : IDisposable
             {
                 // With the same clock as for the placements. The second time is that of the picture.
                 Remember(_changes, 40, FormattableString.Invariant(
-                    $"{Milliseconds(Stopwatch.GetTimestamp()):0} picture {Milliseconds(look.Taken):0} moved {look.Moved} gone {look.Gone} back {look.Back} shown {look.Words.Count}"));
+                    $"{Milliseconds(Stopwatch.GetTimestamp()):0} picture {Milliseconds(look.Taken):0} moved {track.Moved} gone {track.Gone} back {track.Back} shown {track.Words.Count}"));
             }
 
             if (drawn > 0 || reading is not null)
@@ -486,69 +554,19 @@ internal sealed class PageOverlay : IDisposable
     }
 
     /// <summary>Runs on the worker for pictures. Null if there is none, for example because the window has just moved.</summary>
-    private LookResult? Look(
-        IReadOnlyList<ShownWord> words,
-        ScreenImage? before,
-        Reading? reading,
-        bool replaceAll,
-        PixelRect readable)
+    private LookResult? Look(Reading? reading, bool replaceAll)
     {
         // Asked before and after, because a menu can open just now.
         var coveredBefore = FindCovered();
-        var waited = TimeSpan.Zero;
+        var (begun, waited) = (_clock.Elapsed, TimeSpan.Zero);
         if (Guard(() => ScreenCapture.TakeWindow(Window, out waited)) is not { } now)
         {
             return null;
         }
 
         var (time, taken) = (_clock.Elapsed, Stopwatch.GetTimestamp());
-        IReadOnlyList<PixelRect> covered = AddRecent([.. coveredBefore, .. FindCovered()], time);
-        if (before is null || !now.IsSameIn(before, PixelArea.Around(now.Bounds, now)))
-        {
-            _map.Look(now, time);
-        }
-
-        var follow = _memory.Follow(
-            words, now, covered, Stacking.AreStillCovered(_lastCovered, covered) ? before : null, time);
-        _lastCovered = covered;
-        Forget(follow.Gone);
-        var result = follow.Words;
-        if (reading is not null)
-        {
-            // The window may have moved on since the picture in which the words were found.
-            var read = WordFollower.Follow(reading.Words, now, covered, reading.Picture);
-            result = WordFollower.Merge(result, read.Words, replaceAll);
-            if (replaceAll)
-            {
-                // Words that are covered now have not been read with these settings.
-                _map.Forget(now.Bounds);
-                _memory.Clear();
-            }
-
-            if (!reading.IsRepeated)
-            {
-                _map.MarkRead(reading.Picture, reading.Area);
-            }
-
-            Forget(read.Gone);
-            _memory.Add(
-                reading.Words.ExceptBy(
-                    read.Words.Select(word => word.Drawing), word => word.Drawing, ReferenceEqualityComparer.Instance),
-                time);
-            Forget(reading.Unsteady);
-            readable = reading.Readable;
-        }
-
-        var unread = _map.FindUnread(time, readable.IsEmpty ? now.Bounds : readable, covered);
-        return new LookResult(result, now, unread, follow.Moved, follow.Gone.Count, follow.Back, follow.HasChanged, waited, taken);
-
-        void Forget(IReadOnlyList<PixelRect> areas)
-        {
-            foreach (var area in areas)
-            {
-                _map.Forget(area);
-            }
-        }
+        var result = _tracker.Look(now, [.. coveredBefore, .. FindCovered()], time, reading, replaceAll);
+        return new LookResult(result, waited, begun + waited, taken);
     }
 
     /// <summary>What other windows cover, relative to this one. Can be called on any thread.</summary>
@@ -560,16 +578,8 @@ internal sealed class PageOverlay : IDisposable
         ]
         : [];
 
-    private List<PixelRect> AddRecent(IReadOnlyList<PixelRect> covered, TimeSpan now)
-    {
-        _recentlyCovered.RemoveAll(entry => covered.Contains(entry.Area) || now - entry.LastSeen > FadeTime);
-        _recentlyCovered.AddRange(covered.Distinct().Select(area => (area, now)));
-        return [.. _recentlyCovered.Select(entry => entry.Area)];
-    }
-
     private void TakeReport(Reading reading)
     {
-        _readable = reading.Readable;
         if (reading.Report is { } report)
         {
             var isWhole = reading.Area == reading.Picture.Bounds;
@@ -908,11 +918,8 @@ internal sealed class PageOverlay : IDisposable
         ScreenImage Picture,
         PixelRect Area,
         PixelRect Readable,
-        LayoutReport? Report)
+        LayoutReport? Report) : ReadWords(Words, Picture, Area, Readable)
     {
-        /// <summary>Where the picture has changed while the program was asked.</summary>
-        public IReadOnlyList<PixelRect> Unsteady { get; init; } = [];
-
         public IReadOnlyList<string> LeftOut { get; init; } = [];
 
         public string Start { get; init; } = string.Empty;
@@ -922,23 +929,15 @@ internal sealed class PageOverlay : IDisposable
         /// <summary>Words in lines that were emphasised already and therefore not read again.</summary>
         public int Known { get; init; }
 
-        /// <summary>Whether it came at a bad moment, so that it is good for what was found, but not for the rest.</summary>
-        public bool IsRepeated { get; init; }
-
         public override string ToString() => $"{nameof(Reading)} ({Words.Count} words)";
     }
 
-    private sealed record LookResult(
-        IReadOnlyList<ShownWord> Words,
-        ScreenImage Picture,
-        UnreadContent Unread,
-        int Moved,
-        int Gone,
-        int Back,
-        bool HasChanged,
-        TimeSpan Waited,
-        long Taken)
+    /// <param name="Track">The words and what has become of them.</param>
+    /// <param name="Waited">For how long nothing was done but waiting for the picture.</param>
+    /// <param name="Begun">When taking the picture began: whatever happened later may not be in it.</param>
+    /// <param name="Taken">When it was finished, on the clock of the computer.</param>
+    private sealed record LookResult(TrackResult Track, TimeSpan Waited, TimeSpan Begun, long Taken)
     {
-        public override string ToString() => $"{nameof(LookResult)} ({Words.Count} words)";
+        public override string ToString() => $"{nameof(LookResult)} ({Track})";
     }
 }
